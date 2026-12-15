@@ -1,0 +1,7 @@
+# A test fintech, for local runs. No accounts are declared yet.
+
+program_id: test-fintech
+processor: marqeta
+currencies: [USD]
+
+internal_accounts: []

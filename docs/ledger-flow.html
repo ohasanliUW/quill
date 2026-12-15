@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quill: how Postgres + TigerBeetle ledger a card program</title>
+<style>
+  :root {
+    --bg: #0d1117; --panel: #161b22; --border: #30363d; --text: #e6edf3; --muted: #8b949e;
+    --pg: #58a6ff; --tb: #f5a623; --ok: #7ee787; --out: #ff7b72;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px 16px 48px; background: var(--bg); color: var(--text);
+    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 1000px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .lede { color: var(--muted); margin: 0 0 16px; }
+  .controls { display: flex; gap: 8px; align-items: center; margin: 12px 0; flex-wrap: wrap; }
+  button {
+    background: var(--panel); color: var(--text); border: 1px solid var(--border);
+    border-radius: 6px; padding: 6px 14px; font: inherit; cursor: pointer;
+  }
+  button:hover:not(:disabled) { border-color: var(--muted); }
+  button:disabled { opacity: .4; cursor: default; }
+  .stepno { color: var(--muted); margin-left: 8px; }
+
+  svg { width: 100%; height: auto; display: block; }
+  svg text { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; fill: var(--text); }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .muted { fill: var(--muted); }
+  .wire { fill: none; stroke: var(--border); stroke-width: 2; }
+  .comet {
+    fill: none; stroke: var(--c, #fff); stroke-width: 4; stroke-linecap: butt;
+    stroke-dasharray: 14 200; stroke-dashoffset: 14; opacity: 0;
+    filter: url(#glow);
+  }
+  .comet.run { opacity: 1; animation: comet .85s linear forwards; }
+  @keyframes comet { from { stroke-dashoffset: 14; } to { stroke-dashoffset: -100; } }
+
+  .box { fill: var(--panel); stroke: var(--border); stroke-width: 1.5; transition: stroke .3s, filter .3s; }
+  .ext { stroke-dasharray: 6 4; }
+  .box.active { stroke: var(--ok); filter: url(#glow); }
+  .box.active.out { stroke: var(--out); }
+  .pgbox { stroke: var(--pg); }
+  .tbzone { fill: rgba(245,166,35,.05); stroke: var(--tb); stroke-width: 1.5; }
+  .card { fill: var(--panel); stroke: var(--border); stroke-width: 1.5; }
+  .card.flash { animation: flash 1.3s ease-out; }
+  @keyframes flash {
+    0% { stroke: var(--tb); fill: rgba(245,166,35,.35); }
+    100% { stroke: var(--border); fill: var(--panel); }
+  }
+  .bal.tick { animation: tick 1.3s ease-out; }
+  @keyframes tick { 0% { fill: var(--tb); } 100% { fill: var(--text); } }
+  .signal { opacity: 0; transition: opacity .25s; font-size: 12px; font-weight: 600; }
+  .signal.on { opacity: 1; }
+
+  .panel {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
+    padding: 12px 16px; margin-top: 12px;
+  }
+  #caption { min-height: 3em; }
+  #caption b { color: var(--text); }
+  #invariant { font-family: ui-monospace, Menlo, monospace; font-size: 13px; color: var(--muted); }
+  #invariant .ok { color: var(--ok); font-weight: 700; }
+
+  .tables { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+  @media (max-width: 800px) { .tables { grid-template-columns: 1fr; } }
+  .tables h2 { font-size: 14px; margin: 0 0 8px; }
+  .tables h2 span { color: var(--muted); font-weight: 400; }
+  .pgt h2 { color: var(--pg); }
+  .tbt h2 { color: var(--tb); }
+  table { width: 100%; border-collapse: collapse; font: 12px ui-monospace, Menlo, monospace; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+  th { color: var(--muted); font-weight: 500; }
+  td.empty { color: var(--muted); text-align: center; padding: 14px; }
+  tr.new { animation: rowin 1.6s ease-out; }
+  .pgt tr.new { --hl: rgba(88,166,255,.25); }
+  .tbt tr.new { --hl: rgba(245,166,35,.25); }
+  @keyframes rowin { 0% { background: var(--hl); transform: translateY(-6px); opacity: 0; } 15% { opacity: 1; transform: none; } 100% { background: transparent; } }
+  .badge { padding: 1px 8px; border-radius: 10px; font-size: 11px; }
+  .badge.pending { background: rgba(245,166,35,.18); color: var(--tb); }
+  .badge.posted { background: rgba(126,231,135,.18); color: var(--ok); }
+  footer { color: var(--muted); font-size: 13px; margin-top: 20px; }
+  code { font-family: ui-monospace, Menlo, monospace; font-size: .92em; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .comet.run, .card.flash, .bal.tick, tr.new { animation: none; }
+    .signal, .box { transition: none; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>One deposit, one purchase, one drawdown</h1>
+  <p class="lede">How Quill splits a fintech's ledger: <b style="color:var(--tb)">TigerBeetle</b> holds the transfers and balances (source of truth), <b style="color:var(--pg)">Postgres</b> holds the metadata. Program <code>test-fintech</code>, USD.</p>
+
+  <div class="controls">
+    <button id="play">Pause</button>
+    <button id="next">Next step</button>
+    <button id="reset">Reset</button>
+    <span class="stepno" id="stepno"></span>
+  </div>
+
+  <svg viewBox="0 0 1000 540" role="img" aria-label="Fintech and card network exchange signals with Quill, which records metadata in Postgres and transfers in TigerBeetle">
+    <defs>
+      <filter id="glow" filterUnits="userSpaceOnUse" x="0" y="0" width="1000" height="540">
+        <feGaussianBlur stdDeviation="3" result="b"/>
+        <feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+    </defs>
+
+    <!-- wires: base line, then the light that travels along it -->
+    <g id="wires">
+      <path class="wire" d="M170 260 H400"/>
+      <path class="wire" d="M905 140 V215"/>
+      <path class="wire" d="M830 260 H600"/>
+      <path class="wire" d="M500 215 V90"/>
+      <path class="wire" d="M500 305 V345"/>
+      <path class="comet" id="c-w-fin"   pathLength="100" d="M170 260 H400"/>
+      <path class="comet" id="c-w-alice" pathLength="100" d="M905 140 V215"/>
+      <path class="comet" id="c-w-net"   pathLength="100" d="M830 260 H600"/>
+      <path class="comet" id="c-w-pg"    pathLength="100" d="M500 215 V90"/>
+      <path class="comet" id="c-w-tb"    pathLength="100" d="M500 305 V345"/>
+    </g>
+    <text class="signal" id="sig-fin"   x="285" y="246" text-anchor="middle"></text>
+    <text class="signal" id="sig-alice" x="918" y="182"></text>
+    <text class="signal" id="sig-net"   x="715" y="246" text-anchor="middle"></text>
+    <text class="muted" x="512" y="158" font-size="11">metadata, written around the ledger</text>
+    <text class="muted" x="512" y="330" font-size="11">the transfer itself</text>
+
+    <!-- external: fintech (left) -->
+    <rect class="box ext" id="box-fin" x="20" y="215" width="150" height="90" rx="10"/>
+    <text x="95" y="253" text-anchor="middle" font-size="16" font-weight="600">Fintech</text>
+    <text class="muted" x="95" y="273" text-anchor="middle" font-size="12">program backend</text>
+    <text class="muted" x="95" y="291" text-anchor="middle" font-size="11">external</text>
+
+    <!-- external: network (right) and Alice's card -->
+    <rect class="box ext" id="box-alice" x="830" y="30" width="150" height="110" rx="10"/>
+    <circle cx="868" cy="72" r="11" fill="#8b949e"/>
+    <path d="M850 108 Q868 84 886 108 Z" fill="#8b949e"/>
+    <rect x="905" y="60" width="52" height="34" rx="5" fill="none" stroke="#8b949e" stroke-width="1.5"/>
+    <rect x="905" y="69" width="52" height="7" fill="#8b949e"/>
+    <text x="905" y="125" text-anchor="middle" font-size="12">Alice swipes the card</text>
+
+    <rect class="box ext" id="box-net" x="830" y="215" width="150" height="90" rx="10"/>
+    <text x="905" y="253" text-anchor="middle" font-size="16" font-weight="600">Card network</text>
+    <text class="muted" x="905" y="273" text-anchor="middle" font-size="12">authorizes, draws down</text>
+    <text class="muted" x="905" y="291" text-anchor="middle" font-size="11">external</text>
+
+    <!-- Quill -->
+    <rect class="box" x="400" y="215" width="200" height="90" rx="10"/>
+    <text x="500" y="253" text-anchor="middle" font-size="18" font-weight="700">Quill</text>
+    <text class="muted" x="500" y="273" text-anchor="middle" font-size="12">ledger API</text>
+    <text class="muted mono" x="500" y="291" text-anchor="middle" font-size="11">program: test-fintech</text>
+
+    <!-- Postgres -->
+    <rect class="box pgbox" x="400" y="20" width="200" height="70" rx="10"/>
+    <text x="500" y="50" text-anchor="middle" font-size="16" font-weight="600" style="fill:var(--pg)">Postgres</text>
+    <text class="muted" x="500" y="70" text-anchor="middle" font-size="12">metadata: who, why, status</text>
+
+    <!-- TigerBeetle zone with the three accounts -->
+    <rect class="tbzone" x="110" y="345" width="780" height="180" rx="12"/>
+    <text x="130" y="368" font-size="14" font-weight="600" style="fill:var(--tb)">TigerBeetle</text>
+    <text class="muted" x="222" y="368" font-size="12">source of truth: transfers and balances, one ledger per program and currency</text>
+
+    <g id="accounts"></g>
+  </svg>
+
+  <div class="panel">
+    <div id="caption">Press <b>Next step</b>, or let it play.</div>
+    <div id="invariant"></div>
+  </div>
+
+  <div class="tables">
+    <div class="panel pgt">
+      <h2>Postgres <span>transfers (metadata)</span></h2>
+      <table id="pg-table">
+        <thead><tr><th>id</th><th>kind</th><th>reference</th><th>description</th><th>status</th></tr></thead>
+        <tbody><tr class="empty-row"><td class="empty" colspan="5">no rows yet</td></tr></tbody>
+      </table>
+    </div>
+    <div class="panel tbt">
+      <h2>TigerBeetle <span>transfers (source of truth)</span></h2>
+      <table id="tb-table">
+        <thead><tr><th>id</th><th>debit</th><th>credit</th><th>amount</th><th>ledger</th><th>code</th></tr></thead>
+        <tbody><tr class="empty-row"><td class="empty" colspan="6">no rows yet</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <footer>
+    Illustrative. Quill does not have a transfers API yet (accounts and programs only), so this shows the intended flow:
+    each transfer is staged <code>pending</code> in Postgres, committed in TigerBeetle, then marked <code>posted</code>, the same
+    write-last order accounts use today. Amounts are in cents; the ids, <code>ledger</code> and <code>code</code> values are made up.
+    Account names and kinds come from <code>programs/test-fintech.yaml</code> and the
+    <a href="integration-guide.md#debits-credits-and-balances" style="color:var(--pg)">integration guide</a>.
+  </footer>
+</main>
+
+<script>
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const sleep = ms => new Promise(r => setTimeout(r, reduced ? 0 : ms));
+const $ = id => document.getElementById(id);
+const fmt = c => (c < 0 ? '−' : '') + '$' + (Math.abs(c) / 100).toFixed(2);
+
+// Accounts. `normal` is the side that increases the balance (see the integration guide).
+const META = {
+  alice:  { x: 130, title: 'Alice · BO-1001',    sub: 'customer_claim · liability', normal: 'cr', label: 'Alice' },
+  fbo:    { x: 385, title: 'assets:fbo:usd',          sub: 'fbo · asset',                normal: 'dr', label: 'FBO' },
+  settle: { x: 640, title: 'assets:settlement:usd',   sub: 'settlement · asset',         normal: 'dr', label: 'Settlement' },
+};
+let acct;
+const balance = k => acct[k].normal === 'dr' ? acct[k].dr - acct[k].cr : acct[k].cr - acct[k].dr;
+
+function drawAccounts() {
+  const g = $('accounts');
+  g.innerHTML = Object.entries(META).map(([k, m]) => `
+    <rect class="card" id="card-${k}" x="${m.x}" y="380" width="230" height="130" rx="8"/>
+    <text x="${m.x + 14}" y="404" font-size="13" font-weight="600">${m.title}</text>
+    <text class="muted" x="${m.x + 14}" y="421" font-size="11">${m.sub}</text>
+    <text class="muted mono" x="${m.x + 14}" y="447" font-size="11">debits_posted</text>
+    <text class="mono" id="${k}-dr" x="${m.x + 216}" y="447" font-size="11" text-anchor="end">0</text>
+    <text class="muted mono" x="${m.x + 14}" y="465" font-size="11">credits_posted</text>
+    <text class="mono" id="${k}-cr" x="${m.x + 216}" y="465" font-size="11" text-anchor="end">0</text>
+    <text class="muted" x="${m.x + 14}" y="496" font-size="12">balance</text>
+    <text class="bal mono" id="${k}-bal" x="${m.x + 216}" y="496" font-size="17" font-weight="700" text-anchor="end">$0.00</text>`).join('');
+}
+
+function render(flashKeys = []) {
+  for (const k in META) {
+    $(k + '-dr').textContent = acct[k].dr;
+    $(k + '-cr').textContent = acct[k].cr;
+    const b = $(k + '-bal');
+    b.textContent = fmt(balance(k));
+    if (flashKeys.includes(k)) {
+      for (const el of [b, $('card-' + k)]) {
+        el.classList.remove('tick', 'flash'); void el.getBoundingClientRect();
+        el.classList.add(el.id.startsWith('card') ? 'flash' : 'tick');
+      }
+    }
+  }
+  const assets = balance('fbo') + balance('settle'), liab = balance('alice');
+  const anyMoney = Object.values(acct).some(a => a.dr || a.cr);
+  $('invariant').innerHTML = anyMoney
+    ? `assets: FBO ${fmt(balance('fbo'))} + Settlement ${fmt(balance('settle'))} = ${fmt(assets)} &nbsp;|&nbsp; liabilities: Alice ${fmt(liab)} &nbsp; <span class="ok">${assets === liab ? '✓ balanced' : '✗ out of balance'}</span>`
+    : '';
+}
+
+// A light travels along a wire: a short glowing dash moving along the path.
+function pulse(wire, color) {
+  return new Promise(resolve => {
+    if (reduced) return resolve();
+    const el = $('c-' + wire);
+    el.style.setProperty('--c', color);
+    el.classList.remove('run'); void el.getBoundingClientRect();
+    el.classList.add('run');
+    el.addEventListener('animationend', () => { el.classList.remove('run'); resolve(); }, { once: true });
+  });
+}
+
+const steps = [
+  {
+    title: 'Fintech deposits $100.00 for Alice',
+    legs: [{ wire: 'w-fin', box: 'box-fin', text: 'deposit $100.00', color: '#7ee787' }],
+    row: { id: 'tr_01', kind: 'deposit', ref: 'dep_0001', desc: 'Funding for Alice' },
+    dr: 'fbo', cr: 'alice', amt: 10000, code: 1,
+    done: 'The FBO account at the sponsor bank grew, and so did Alice’s claim on it. Debit FBO (asset up), credit Alice (liability up).',
+  },
+  {
+    title: 'Alice swipes the card: $40.00 purchase',
+    legs: [
+      { wire: 'w-alice', box: 'box-alice', text: 'swipe', color: '#7ee787' },
+      { wire: 'w-net', box: 'box-net', text: 'authorization $40.00', color: '#7ee787' },
+    ],
+    row: { id: 'tr_02', kind: 'purchase', ref: 'auth_0002', desc: 'Card purchase' },
+    dr: 'alice', cr: 'settle', amt: 4000, code: 2,
+    done: 'Alice’s claim shrank by $40.00 and Settlement went to −$40.00: we owe the network, but have not paid yet. Debit Alice (liability down), credit Settlement (asset down). The FBO is untouched.',
+  },
+  {
+    title: 'Network draws down $40.00 from Settlement',
+    legs: [{ wire: 'w-net', box: 'box-net', text: 'drawdown $40.00', color: '#ff7b72', out: true }],
+    row: { id: 'tr_03', kind: 'drawdown', ref: 'dd_0003', desc: 'Network settlement' },
+    dr: 'settle', cr: 'fbo', amt: 4000, code: 3,
+    done: 'The real money left the FBO at the bank and the Settlement account is back to zero. Debit Settlement (asset up), credit FBO (asset down).',
+  },
+];
+
+let idx = 0, auto = true, busy = false, token = 0;
+
+function setCaption(html) { $('caption').innerHTML = html; }
+
+function addRow(tableId, cells) {
+  const body = $(tableId).tBodies[0];
+  body.querySelector('.empty-row')?.remove();
+  const tr = body.insertRow();
+  tr.className = 'new';
+  tr.innerHTML = cells.map(c => `<td>${c}</td>`).join('');
+  return tr;
+}
+
+async function runStep(s, t) {
+  const live = () => { if (t !== token) throw 'aborted'; };
+  const n = idx;
+  $('stepno').textContent = `step ${n} of ${steps.length}`;
+
+  setCaption(`<b>${s.title}.</b> The signal arrives at Quill.`);
+  for (const leg of s.legs) {
+    const box = $(leg.box), sig = $('sig-' + leg.wire.slice(2));
+    box.classList.toggle('out', !!leg.out); box.classList.add('active');
+    sig.textContent = leg.text; sig.style.fill = leg.color; sig.classList.add('on');
+    await pulse(leg.wire, leg.color); live();
+    sig.classList.remove('on'); box.classList.remove('active');
+  }
+
+  setCaption(`<b>${s.title}.</b> Quill stages the metadata in Postgres as <code>pending</code>.`);
+  await pulse('w-pg', '#58a6ff'); live();
+  const pgRow = addRow('pg-table', [s.row.id, s.row.kind, s.row.ref, s.row.desc, '<span class="badge pending">pending</span>']);
+  await sleep(500); live();
+
+  setCaption(`<b>${s.title}.</b> Quill commits the transfer in TigerBeetle: debit <b>${META[s.dr].label}</b>, credit <b>${META[s.cr].label}</b>, ${s.amt} cents.`);
+  await pulse('w-tb', '#f5a623'); live();
+  addRow('tb-table', [s.row.id, META[s.dr].label, META[s.cr].label, s.amt, 1, s.code]);
+  acct[s.dr].dr += s.amt; acct[s.cr].cr += s.amt;
+  render([s.dr, s.cr]);
+  await sleep(900); live();
+
+  setCaption(`<b>${s.title}.</b> TigerBeetle confirmed, so Postgres marks the row <code>posted</code>.`);
+  await pulse('w-pg', '#58a6ff'); live();
+  pgRow.cells[4].innerHTML = '<span class="badge posted">posted</span>';
+  setCaption(`<b>${s.title}.</b> ${s.done}`);
+}
+
+async function next() {
+  if (busy || idx >= steps.length) return;
+  busy = true; update();
+  const t = token, s = steps[idx++];
+  try { await runStep(s, t); } catch (e) { if (e === 'aborted') return; throw e; }
+  busy = false;
+  if (idx >= steps.length) auto = false;
+  update();
+  if (auto) { await sleep(1500); if (auto && t === token) next(); }
+}
+
+function reset() {
+  token++; idx = 0; busy = false;
+  acct = Object.fromEntries(Object.entries(META).map(([k, m]) => [k, { normal: m.normal, dr: 0, cr: 0 }]));
+  for (const [id, cols] of [['pg-table', 5], ['tb-table', 6]]) {
+    $(id).tBodies[0].innerHTML = `<tr class="empty-row"><td class="empty" colspan="${cols}">no rows yet</td></tr>`;
+  }
+  for (const el of document.querySelectorAll('.box.active')) el.classList.remove('active');
+  for (const el of document.querySelectorAll('.signal.on')) el.classList.remove('on');
+  render();
+  $('stepno').textContent = '';
+  setCaption('Press <b>Next step</b>, or <b>Play</b>.');
+}
+
+function update() {
+  $('play').textContent = auto ? 'Pause' : (idx >= steps.length ? 'Replay' : 'Play');
+  $('next').disabled = busy || idx >= steps.length;
+}
+
+$('play').onclick = () => {
+  if (auto) { auto = false; update(); return; }
+  if (idx >= steps.length) reset();
+  auto = true; update(); next();
+};
+$('next').onclick = () => { auto = false; next(); };
+$('reset').onclick = () => { auto = false; reset(); update(); };
+
+drawAccounts();
+reset();
+update();
+setTimeout(next, 600);   // plays by default
+</script>
+</body>
+</html>

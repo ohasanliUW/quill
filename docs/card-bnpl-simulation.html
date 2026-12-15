@@ -1,0 +1,762 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quill — the card-bnpl program, simulated</title>
+<style>
+  :root {
+    --bg: #f4f6fa;
+    --panel: #ffffff;
+    --panel-border: #d7deea;
+    --zone: #eef1f7;
+    --text: #1a2233;
+    --text-dim: #5b6478;
+    --text-faint: #8792a3;
+    --client:   #2454c7;  --client-fill:   #e8eefc;
+    --service:  #0f7d82;  --service-fill:  #e3f6f6;
+    --store:    #1f8a44;  --store-fill:    #e8f7ed;
+    --platform: #7c3aed;  --platform-fill: #f1e8fd;
+    --compute:  #a3660a;  --compute-fill:  #fbf1de;
+    --transit:  #b8331f;  --transit-fill:  #fdeee8;
+    --deferred: #7d8794;
+    --rule: #d7deea;
+  }
+  :root[data-theme="dark"] {
+    --bg: #0a0e16; --panel: #10141f; --panel-border: #1f2733; --zone: #131826;
+    --text: #e6edf3; --text-dim: #9aa4b2; --text-faint: #5b6472;
+    --client:   #5b8def;  --client-fill:   #142038;
+    --service:  #4dd0d6;  --service-fill:  #0e2426;
+    --store:    #3fb95f;  --store-fill:    #10261a;
+    --platform: #b794f6;  --platform-fill: #241a38;
+    --compute:  #e8a33d;  --compute-fill:  #2a2110;
+    --transit:  #ef6b52;  --transit-fill:  #3a1c14;
+    --deferred: #6b7280; --rule: #1f2733;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0a0e16; --panel: #10141f; --panel-border: #1f2733; --zone: #131826;
+      --text: #e6edf3; --text-dim: #9aa4b2; --text-faint: #5b6472;
+      --client:   #5b8def;  --client-fill:   #142038;
+      --service:  #4dd0d6;  --service-fill:  #0e2426;
+      --store:    #3fb95f;  --store-fill:    #10261a;
+      --platform: #b794f6;  --platform-fill: #241a38;
+      --compute:  #e8a33d;  --compute-fill:  #2a2110;
+      --transit:  #ef6b52;  --transit-fill:  #3a1c14;
+      --deferred: #6b7280; --rule: #1f2733;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    padding: 40px 32px 80px;
+  }
+  .wrap { max-width: 1440px; margin: 0 auto; }
+
+  h1 { font-size: 21px; font-weight: 650; letter-spacing: -0.01em; margin: 0 0 6px; text-wrap: balance; }
+  .subtitle { color: var(--text-dim); font-size: 13px; margin: 0 0 22px; max-width: 78ch; line-height: 1.5; }
+  .subtitle a, .scope-box a { color: var(--client); }
+
+  .tldr {
+    background: var(--panel); border: 1px solid var(--panel-border); border-left: 3px solid var(--client);
+    border-radius: 6px; padding: 14px 18px; font-size: 13.5px; line-height: 1.6; max-width: 1000px; margin-bottom: 24px;
+  }
+  .tldr b { color: var(--client); }
+
+  .legend {
+    display: flex; flex-wrap: wrap; gap: 8px 22px; font-size: 12px; color: var(--text-dim);
+    margin-bottom: 28px; padding: 11px 16px; background: var(--panel); border: 1px solid var(--panel-border);
+    border-radius: 6px; max-width: 1200px;
+  }
+  .legend .item { display: flex; align-items: center; gap: 7px; }
+  .swatch { width: 11px; height: 11px; border-radius: 3px; flex-shrink: 0; }
+  .dash { width: 22px; height: 0; border-top: 2px dashed var(--service); flex-shrink: 0; }
+
+  .diagram-scroll { overflow-x: auto; padding-bottom: 8px; margin-bottom: 8px; }
+  svg text { font-family: 'SF Mono', Menlo, Consolas, monospace; }
+  .lbl-title { font-size: 12.5px; font-weight: 600; }
+  .lbl-sub   { font-size: 10px; }
+  .lbl-zone  { font-size: 10.5px; letter-spacing: 1px; font-family: -apple-system, sans-serif; font-weight: 600; }
+  .lbl-edge  { font-size: 9.5px; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
+  .lbl-step  { font-size: 11px; font-weight: 700; font-family: -apple-system, sans-serif; paint-order: stroke; stroke: var(--bg); stroke-width: 4px; stroke-linejoin: round; }
+  .lbl-bal   { font-size: 13px; font-weight: 700; }
+
+  h2.section { font-size: 15px; font-weight: 650; margin: 40px 0 4px; padding-top: 20px; border-top: 1px solid var(--rule); max-width: 1000px; }
+  .section-sub { color: var(--text-dim); font-size: 12.5px; margin: 0 0 16px; max-width: 78ch; line-height: 1.5; }
+
+  table.ref { border-collapse: collapse; width: 100%; max-width: 1100px; font-size: 12.5px; }
+  .ref th {
+    text-align: left; color: var(--client); border-bottom: 1px solid var(--rule); padding: 7px 12px 7px 0;
+    font-size: 10.5px; letter-spacing: 0.6px; text-transform: uppercase; font-weight: 650;
+  }
+  .ref td { padding: 7px 12px 7px 0; border-bottom: 1px solid var(--rule); vertical-align: top; line-height: 1.5; }
+  .ref td:nth-child(2) { font-family: 'SF Mono', Menlo, Consolas, monospace; font-size: 11.5px; }
+
+  .scope-box {
+    max-width: 1100px; border: 1px dashed var(--deferred); border-radius: 6px; padding: 14px 18px;
+    font-size: 12.5px; color: var(--text-dim); line-height: 1.6; margin-top: 14px;
+  }
+  .scope-box b { color: var(--text); }
+
+  .controls { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: center; margin-bottom: 14px; max-width: 1200px; }
+  .ctl-group { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-dim); }
+  .seg { display: inline-flex; border: 1px solid var(--panel-border); border-radius: 6px; overflow: hidden; background: var(--panel); }
+  .seg button {
+    font: inherit; font-size: 12px; padding: 6px 12px; border: 0; background: none; color: var(--text-dim);
+    cursor: pointer; border-right: 1px solid var(--panel-border);
+  }
+  .seg button:last-child { border-right: 0; }
+  .seg button[aria-pressed="true"] { background: var(--client-fill); color: var(--client); font-weight: 650; }
+  .nav button {
+    font: inherit; font-size: 12px; padding: 6px 14px; border: 1px solid var(--panel-border); border-radius: 6px;
+    background: var(--panel); color: var(--text); cursor: pointer;
+  }
+  .nav button:hover:not(:disabled) { border-color: var(--client); color: var(--client); }
+  .nav button:disabled { opacity: 0.4; cursor: default; }
+  .nav { display: flex; gap: 8px; align-items: center; }
+  .stepcount { font-size: 12px; color: var(--text-dim); min-width: 70px; text-align: center; }
+
+  .caption {
+    background: var(--panel); border: 1px solid var(--panel-border); border-left: 3px solid var(--service);
+    border-radius: 6px; padding: 12px 16px; font-size: 13px; line-height: 1.55; max-width: 1200px; margin-bottom: 14px;
+  }
+  .caption b { display: block; margin-bottom: 2px; }
+
+  .panels { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 16px; max-width: 1200px; }
+  @media (max-width: 900px) { .panels { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--panel-border); border-radius: 6px; padding: 12px 16px; font-size: 12px; }
+  .panel h3 { font-size: 10.5px; letter-spacing: 0.8px; text-transform: uppercase; color: var(--text-dim); margin: 0 0 8px; font-weight: 650; }
+  table.log { width: 100%; border-collapse: collapse; }
+  .log th { text-align: left; font-size: 10px; color: var(--text-faint); font-weight: 600; padding: 3px 8px 3px 0; }
+  .log td { padding: 4px 8px 4px 0; border-top: 1px solid var(--rule); vertical-align: top; }
+  .log tr.new td { background: var(--service-fill); }
+  .tag { font-size: 10px; padding: 1px 6px; border-radius: 8px; font-weight: 650; }
+  .tag.core { background: var(--service-fill); color: var(--service); }
+  .tag.bank { background: var(--store-fill); color: var(--store); }
+  .tag.pending { background: var(--compute-fill); color: var(--compute); margin-left: 4px; }
+  .empty { color: var(--text-faint); font-style: italic; }
+
+  .verdict { border-radius: 6px; padding: 8px 12px; margin-bottom: 8px; line-height: 1.5; border: 1px solid var(--panel-border); }
+  .verdict.ok { border-left: 3px solid var(--store); }
+  .verdict.fire { border-left: 3px solid var(--transit); background: var(--transit-fill); }
+  .verdict.silent { border-left: 3px solid var(--deferred); }
+  .verdict b { display: block; }
+  .report-list { margin: 4px 0 0; padding-left: 18px; }
+  table.tie { width: 100%; border-collapse: collapse; margin-top: 4px; }
+  .tie td, .tie th { padding: 2px 0; }
+  .tie th { text-align: right; font-weight: 600; color: var(--text-faint); font-size: 10px; }
+  .tie th:first-child { text-align: left; }
+  .tie td:not(:first-child) { text-align: right; }
+  .tie tr.total td { border-top: 1px solid var(--rule); font-weight: 650; padding-top: 4px; }
+
+  .node rect { transition: stroke-width .25s; }
+  .node.active rect { stroke-width: 3; }
+  .node.alarm rect { stroke: var(--transit); fill: var(--transit-fill); stroke-width: 3; }
+  .node.over rect { stroke-width: 3; }
+  .arrow { animation: fadein .45s ease-out; }
+  @keyframes fadein { from { opacity: 0; } to { opacity: 1; } }
+</style>
+
+<div class="wrap">
+  <h1>Quill — the <code>card-bnpl</code> program, simulated</h1>
+  <p class="subtitle">One loan-backed card purchase, followed through the core and bank ledgers, with the balances Quill would return. Each arrow points from the account <b>debited</b> to the account <b>credited</b>. The accounts are those of <code>programs/card-bnpl.yaml</code>; the recipes and the reasoning are in <a href="card-bnpl.md">card-bnpl.md</a>. This is a model to learn the recipe from, not code to copy: Quill holds the ledgers, and the integrator's backend books every transfer.</p>
+
+  <div class="tldr">
+    <b>TL;DR —</b> A purchase books Funding → FBO → Settlement next to its claim legs, so core FBO equals Σ non-negative customer claim at every step. Loan authorization debits a per-partner Loan Control; the Treasury disbursement is an internal event that clears it and refills Funding; the bank's wire is compared to what Treasury recorded. The network CSV settles Settlement against the card network per transaction, with VSS-115 as the control total. An overcapture is never rejected: the excess is drawn into a per-loan receivable, because a loan account cannot go negative, and it is recovered by ACH or written off.
+  </div>
+
+  <div class="legend">
+    <div class="item"><span class="swatch" style="background:var(--service)"></span> Core accounts</div>
+    <div class="item"><span class="swatch" style="background:var(--platform)"></span> Loan Control and Loan Origination</div>
+    <div class="item"><span class="swatch" style="background:var(--client)"></span> Outside-world mirrors</div>
+    <div class="item"><span class="swatch" style="background:var(--store)"></span> Bank ledger accounts (from BAI2)</div>
+    <div class="item"><span class="swatch" style="background:var(--compute)"></span> Overcapture receivable and write-off</div>
+    <div class="item"><span class="swatch" style="background:var(--transit)"></span> Alarm: control not zero after disbursement</div>
+    <div class="item"><span class="dash"></span> Pending hold (no balance moves until posted)</div>
+  </div>
+
+  <h2 class="section">1 — Simulate the purchase, the settlement and the funding</h2>
+  <p class="section-sub">Loans: L1 $100 and L2 $60 from partner A, L3 $80 from partner B. Core Funding and bank Funding both start at $1,000. Steps 4 and 7 are BAI2 files; step 6 is the Treasury event that core records on its own. Balances follow each account's kind. The FBO, Funding, Settlement and card network grow with a credit, like the claims; only the receivables, the overcapture receivable and the write-off grow with a debit.</p>
+
+  <div class="controls">
+    <div class="ctl-group">Day-1 events
+      <span class="seg" id="scenSeg">
+        <button data-v="happy" aria-pressed="true">All disbursed, wires match</button>
+        <button data-v="shortwire" aria-pressed="false">Wire short</button>
+        <button data-v="skip" aria-pressed="false">Treasury skips L2</button>
+        <button data-v="mask" aria-pressed="false">Skips L2, B double-paid</button>
+      </span>
+    </div>
+    <div class="ctl-group">Control model
+      <span class="seg" id="modelSeg">
+        <button data-v="per" aria-pressed="true">One per partner</button>
+        <button data-v="single" aria-pressed="false">Single account</button>
+      </span>
+    </div>
+    <div class="ctl-group">Overcapture on L2 ($80 cleared, $60 authorized)
+      <span class="seg" id="ocSeg">
+        <button data-v="none" aria-pressed="true">None</button>
+        <button data-v="open" aria-pressed="false">Open</button>
+        <button data-v="recovered" aria-pressed="false">Recovered by ACH</button>
+        <button data-v="written" aria-pressed="false">Written off</button>
+      </span>
+    </div>
+    <div class="nav">
+      <button id="prev">◀ Prev</button>
+      <span class="stepcount" id="stepcount"></span>
+      <button id="next">Next ▶</button>
+      <button id="play">Play</button>
+      <button id="reset">Reset</button>
+    </div>
+  </div>
+
+  <div class="caption" id="caption"></div>
+
+  <div class="diagram-scroll">
+    <svg id="svg" width="1400" height="770" viewBox="0 0 1400 770" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <marker id="arrowCore1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="var(--service)"/>
+        </marker>
+        <marker id="arrowBank1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="var(--store)"/>
+        </marker>
+      </defs>
+      <g id="zones"></g>
+      <g id="nodes"></g>
+      <g id="arrows"></g>
+    </svg>
+  </div>
+
+  <div class="panels">
+    <div class="panel">
+      <h3>Transfers booked so far (debit, then credit)</h3>
+      <div id="log"></div>
+    </div>
+    <div class="panel">
+      <h3>Checks</h3>
+      <div id="report"></div>
+    </div>
+  </div>
+
+  <h2 class="section">Reference — box to account</h2>
+  <p class="section-sub">Each box is an account in <code>programs/card-bnpl.yaml</code>, except where it says opened over the API.</p>
+  <table class="ref">
+    <tr><th>Box</th><th>Account</th><th>Quill type</th></tr>
+    <tr><td>Originator A, B (core)</td><td>liabilities:originator:partner-a:usd</td><td>liability</td></tr>
+    <tr><td>Loan Control</td><td>liabilities:loan-control:partner-a:usd</td><td>liability</td></tr>
+    <tr><td>Customer Loan</td><td>one per loan, against liabilities:funding:usd (API)</td><td>customer_claim</td></tr>
+    <tr><td>Customer Claim</td><td>one per customer, against liabilities:fbo:usd (API)</td><td>customer_claim</td></tr>
+    <tr><td>Network Activity</td><td>liabilities:network-activity:usd</td><td>liability</td></tr>
+    <tr><td>Overcapture A/R</td><td>assets:overcapture:&lt;loan id&gt;:usd (API, on the first overcapture)</td><td>suspense</td></tr>
+    <tr><td>Overcapture W/O</td><td>expenses:overcapture-write-off:usd</td><td>expense</td></tr>
+    <tr><td>ACH receivables, ACH originations</td><td>assets:ach-receivables:usd, assets:ach-originations:usd</td><td>settlement (asset)</td></tr>
+    <tr><td>Card network (core)</td><td>liabilities:card-network:usd</td><td>liability</td></tr>
+    <tr><td>Loan Origination</td><td>liabilities:loan-origination:usd</td><td>liability</td></tr>
+    <tr><td>Funding, FBO (core)</td><td>liabilities:funding:usd, liabilities:fbo:usd</td><td>fbo (credit-normal)</td></tr>
+    <tr><td>Settlement (core)</td><td>liabilities:settlement:usd</td><td>liability</td></tr>
+    <tr><td>Bank accounts</td><td>bank:liabilities:{funding,fbo,settlement,card-network}:usd</td><td>liability, ledger bank</td></tr>
+    <tr><td>Bank originator, FED ACH</td><td>bank:liabilities:originator:partner-a:usd, bank:liabilities:fed-ach:usd</td><td>liability, ledger bank</td></tr>
+  </table>
+
+  <div class="scope-box">
+    <b>Not shown:</b> refunds, cancellation of undrawn principal, partial and incremental clearings, loan repayment, ACH returns on the recovery pull, a VSS-115 mismatch, a company top-up of Funding after a write-off, and the real sponsor-bank accounts. Interchange is a flat $2 per transaction. See <a href="card-bnpl.md">card-bnpl.md</a> for the full recipes.
+  </div>
+</div>
+
+<script>
+(() => {
+  const NS = 'http://www.w3.org/2000/svg';
+  const el = (name, attrs, parent) => {
+    const e = document.createElementNS(NS, name);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    if (parent) parent.appendChild(e);
+    return e;
+  };
+  const $ = (s) => document.querySelector(s);
+
+  const LOANS = [
+    { id: 'L1', p: 'A', amt: 100 },
+    { id: 'L2', p: 'A', amt: 60 },
+    { id: 'L3', p: 'B', amt: 80 },
+  ];
+  const ALL_A = { loans: ['L1', 'L2'], extra: 0 };
+  const SCEN = {
+    happy:     { disb: { A: ALL_A, B: { loans: ['L3'], extra: 0 } }, wire: { A: 160, B: 80 } },
+    shortwire: { disb: { A: ALL_A, B: { loans: ['L3'], extra: 0 } }, wire: { A: 100, B: 80 } },
+    skip:      { disb: { A: { loans: ['L1'], extra: 0 }, B: { loans: ['L3'], extra: 0 } }, wire: { A: 100, B: 80 } },
+    mask:      { disb: { A: { loans: ['L1'], extra: 0 }, B: { loans: ['L3'], extra: 60 } }, wire: { A: 100, B: 140 } },
+  };
+  const loan = (id) => LOANS.find((l) => l.id === id);
+
+  // kind decides how a balance reads: an asset or expense grows with a debit, the rest with a credit.
+  const W = 160, H = 62;
+  const N = {
+    coA:   { x: 40,   y: 70,  title: 'Originator A', sub: 'liability · outside mirror', role: 'client', kind: 'liability' },
+    coB:   { x: 40,   y: 250, title: 'Originator B', sub: 'liability · outside mirror', role: 'client', kind: 'liability' },
+    ctrlA: { x: 260,  y: 70,  title: 'Loan Control · A', sub: 'liability · per partner', role: 'platform', kind: 'liability' },
+    ctrlB: { x: 260,  y: 250, title: 'Loan Control · B', sub: 'liability · per partner', role: 'platform', kind: 'liability' },
+    L1:    { x: 480,  y: 70,  title: 'Customer Loan L1', sub: 'claim · partner A', role: 'service', kind: 'liability' },
+    L2:    { x: 480,  y: 160, title: 'Customer Loan L2', sub: 'claim · partner A', role: 'service', kind: 'liability' },
+    L3:    { x: 480,  y: 250, title: 'Customer Loan L3', sub: 'claim · partner B', role: 'service', kind: 'liability' },
+    wo:    { x: 720,  y: 70,  title: 'Overcapture W/O', sub: 'expense · loss', role: 'compute', kind: 'expense' },
+    claim: { x: 720,  y: 160, title: 'Customer Claim', sub: 'liability · pass-through', role: 'service', kind: 'liability' },
+    net:   { x: 960,  y: 160, title: 'Network Activity', sub: 'liability · network due', role: 'service', kind: 'liability' },
+    ocr:   { x: 960,  y: 70,  title: 'Overcapture A/R', sub: 'asset · owed by customer', role: 'compute', kind: 'asset' },
+    ach:   { x: 960,  y: 250, title: 'ACH receivables', sub: 'asset · ACH pull', role: 'client', kind: 'asset', showFrom: 9 },
+    acho:  { x: 960,  y: 340, title: 'ACH originations', sub: 'asset · ACH pull', role: 'client', kind: 'asset', showFrom: 9 },
+    cnet:  { x: 1200, y: 160, title: 'Card network', sub: 'liability · net paid', role: 'service', kind: 'liability' },
+    lo:    { x: 230,  y: 340, title: 'Loan Origination', sub: 'liability · Funding contra', role: 'platform', kind: 'liability' },
+    cfund: { x: 480,  y: 340, title: 'Funding', sub: 'fbo · credit-normal', role: 'service', kind: 'liability', abs: true },
+    cfbo:  { x: 720,  y: 340, title: 'FBO', sub: 'fbo · credit-normal', role: 'service', kind: 'liability' },
+    cset:  { x: 1200, y: 340, title: 'Settlement', sub: 'liability · cash held', role: 'service', kind: 'liability' },
+    bkA:   { x: 40,   y: 500, title: 'Originator A', sub: 'liability · wire source', role: 'client', kind: 'liability' },
+    bkB:   { x: 40,   y: 610, title: 'Originator B', sub: 'liability · wire source', role: 'client', kind: 'liability' },
+    fund:  { x: 400,  y: 545, title: 'Funding buffer', sub: 'liability · BAI2 balance', role: 'store', kind: 'liability', abs: true },
+    fbo:   { x: 700,  y: 545, title: 'FBO', sub: 'liability · BAI2 balance', role: 'store', kind: 'liability' },
+    settle:{ x: 940,  y: 545, title: 'Settlement', sub: 'liability · BAI2 balance', role: 'store', kind: 'liability' },
+    bkNet: { x: 1200, y: 545, title: 'Card network', sub: 'liability · VSS-115 paid', role: 'store', kind: 'liability' },
+    bkAch: { x: 700,  y: 650, title: 'FED · ACH', sub: 'liability · ACH source', role: 'client', kind: 'liability', showFrom: 11 },
+  };
+  const CORE = ['coA', 'coB', 'ctrlA', 'ctrlB', 'L1', 'L2', 'L3', 'wo', 'claim', 'net', 'ocr', 'ach', 'acho', 'cnet', 'lo', 'cfund', 'cfbo', 'cset'];
+  for (const id in N) N[id].ledger = CORE.includes(id) ? 'core' : 'bank';
+  // Both Funding accounts are seeded with the bank's opening balance: a credit.
+  const SEED = { cfund: 1000, fund: 1000 };
+
+  const OC_LOAN = 'L2', OC_AMT = 20, ICH = 2;
+  const AUTH_IDX = 2, NET_IDX = 5, DISB_IDX = 6, BANK_IDX = 7;
+  let scen = 'happy', model = 'per', oc = 'none', idx = 0, timer = null;
+
+  const ocX = () => (oc === 'none' ? 0 : OC_AMT);
+  const cleared = (l) => l.amt + (l.id === OC_LOAN ? ocX() : 0);
+  const ctrl = (p) => (model === 'single' ? 'ctrlA' : 'ctrl' + p);
+  const co = (p) => 'co' + p;
+  const bk = (p) => 'bk' + p;
+  const tot = (f) => LOANS.reduce((a, l) => a + f(l), 0);
+
+  // T(debit, credit, amount, key, ledger, mode). mode: posted | pending (moves nothing) | post (settles a hold).
+  const T = (dr, cr, amt, key, ledger, mode = 'posted') => ({ dr, cr, amt, key, ledger, mode });
+
+  function buildSteps() {
+    const S = SCEN[scen];
+    const X = ocX();
+    const steps = [];
+
+    steps.push({
+      title: 'Start of day 0',
+      text: 'Core Funding and the bank Funding buffer are both seeded with the bank\'s opening balance of $1,000: debit the opening-balance equity account, credit Funding. Three loans are about to be authorized: L1 $100 and L2 $60 from partner A, L3 $80 from partner B.',
+      tx: [],
+    });
+
+    steps.push({
+      title: '1 — Loan authorization (core only)',
+      text: 'Debit each partner\'s Loan Control, credit the loan account: the undrawn principal. Loan Control goes negative, the open item for Treasury to clear. No cash moves: the Funding buffer covers same-day spend.',
+      tx: LOANS.map((l) => T(ctrl(l.p), l.id, l.amt, l.id, 'core')),
+    });
+
+    steps.push({
+      title: '2 — Card authorization (core, one linked chain per loan)',
+      text: 'Draw, posted: debit the loan account, credit the customer claim. Cash, posted: debit Funding, credit FBO. Hold, pending (dashed): debit the claim, credit Network Activity, carrying the authorization token. Claim and FBO both rose by the authorized amount, so core FBO = Σ claim already holds. The hold moves no balance. The draw is posted, not pending, because a pending credit cannot fund a pending debit on a claim. If Funding cannot cover the cash, the chain is refused: decline the swipe.',
+      tx: [
+        ...LOANS.map((l) => T(l.id, 'claim', l.amt, l.id + ' draw', 'core')),
+        ...LOANS.map((l) => T('cfund', 'cfbo', l.amt, l.id + ' cash in', 'core')),
+        ...LOANS.map((l) => T('claim', 'net', l.amt, l.id + ' hold', 'core', 'pending')),
+      ],
+    });
+
+    const clearTx = [
+      ...LOANS.map((l) => T('claim', 'net', l.amt, l.id + ' hold posted', 'core', 'post')),
+    ];
+    if (X) {
+      clearTx.push(
+        T('ocr', 'claim', X, OC_LOAN + ' overcapture draw', 'core'),
+        T('cfund', 'cfbo', X, OC_LOAN + ' overcapture cash in', 'core'),
+        T('claim', 'net', X, OC_LOAN + ' overcapture spend', 'core'),
+      );
+    }
+    clearTx.push(...LOANS.map((l) => T('cfbo', 'cset', cleared(l), l.id + ' cash out', 'core')));
+    steps.push({
+      title: '3 — Clearing (core)',
+      text: 'Post the hold: debit the claim, credit Network Activity. Then the cash toward the network: debit FBO, credit Settlement. Claim and FBO fall together, so the rule still holds.' +
+        (X ? ` L2 cleared for $${loan(OC_LOAN).amt + X} against $${loan(OC_LOAN).amt} authorized. It is not rejected. In the same chain: debit the overcapture receivable and credit the claim for the excess (the exposure), debit Funding and credit FBO for the cash, then spend it. The loan account never goes below zero, and Funding ends $${X} lower.` : ''),
+      tx: clearTx,
+    });
+
+    steps.push({
+      title: '4 — BAI2, day 0 (bank ledger)',
+      text: 'The bank file shows what core already booked: debit the bank Funding buffer and credit bank FBO for the draws, then debit bank FBO and credit bank Settlement. Bank FBO nets to zero, like core\'s.',
+      tx: [
+        T('fund', 'fbo', tot(cleared), 'BAI2 day 0', 'bank'),
+        T('fbo', 'settle', tot(cleared), 'BAI2 book transfer', 'bank'),
+      ],
+    });
+
+    steps.push({
+      title: '5 — Network settlement files arrive (core)',
+      text: 'The CSV is per transaction. Sale: debit Settlement, credit the card network. Interchange: debit the card network, credit Settlement. The VSS-115 net must equal Σ sales − Σ interchange: a control total, not a booking. Network Activity is not netted: the card-network account carries the cash side.',
+      tx: [
+        ...LOANS.map((l) => T('cset', 'cnet', cleared(l), l.id + ' sale (CSV)', 'core')),
+        ...LOANS.map((l) => T('cnet', 'cset', ICH, l.id + ' interchange (CSV)', 'core')),
+      ],
+    });
+
+    const dTx = [];
+    for (const p of ['A', 'B']) {
+      for (const id of S.disb[p].loans) {
+        dTx.push(T(co(p), ctrl(p), loan(id).amt, id + ' disbursed', 'core'));
+        dTx.push(T('lo', 'cfund', loan(id).amt, id + ' disbursed', 'core'));
+      }
+      if (S.disb[p].extra) {
+        dTx.push(T(co(p), ctrl(p), S.disb[p].extra, 'unapplied · ' + p, 'core'));
+        dTx.push(T('lo', 'cfund', S.disb[p].extra, 'unapplied · ' + p, 'core'));
+      }
+    }
+    const dNote = {
+      happy: 'Treasury disburses all three loans.',
+      shortwire: 'Treasury disburses all three loans.',
+      skip: 'Treasury disburses L1 and L3 and sends nothing for L2.',
+      mask: 'Treasury sends nothing for L2 and pays partner B $60 that matches no loan.',
+    }[scen];
+    steps.push({
+      title: '6 — Treasury disburses (core, internal event)',
+      text: `${dNote} This is the fintech's own event, not the bank file, and it does not wait for it. Per loan, one linked pair: debit the originator, credit Loan Control (clears the loan's funding); debit Loan Origination, credit Funding (refills what the sale drained).`,
+      tx: dTx,
+    });
+
+    const wNote = {
+      happy: 'Both partners wire what Treasury recorded.',
+      shortwire: 'Partner A wires $100 although Treasury recorded $160: L2 ($60) never arrived.',
+      skip: 'Partner A wires $100 and B $80, consistent with what Treasury recorded.',
+      mask: 'Partner A wires $100. Partner B wires $140, matching the double payment Treasury recorded.',
+    }[scen];
+    steps.push({
+      title: '7 — BAI2, day 1: wires land and the network is paid (bank ledger)',
+      text: `${wNote} Each wire: debit the partner's bank originator, credit the bank Funding buffer. The same file shows the VSS-115 net: debit bank Settlement, credit the bank card network.`,
+      tx: [
+        ...['A', 'B'].filter((p) => S.wire[p] > 0).map((p) => T(bk(p), 'fund', S.wire[p], 'BAI2 wire · ' + p, 'bank')),
+        T('settle', 'bkNet', tot(cleared) - ICH * LOANS.length, 'BAI2 · VSS-115 net', 'bank'),
+      ],
+    });
+
+    steps.push({
+      title: '8 — Day-1 checks',
+      text: 'Core FBO still equals the claims. A nonzero Loan Control means a loan has no disbursement event, or one was paid twice. The bank comparison catches a wire that differs from what Treasury recorded. The per-loan match names the loans.' +
+        (X ? ` The overcapture receivable holds $${X}: tracked exposure, and exactly why core Funding is $${X} short.` : ''),
+      tx: [],
+    });
+
+    if (oc === 'recovered') {
+      steps.push({
+        title: '9 — Later: the ACH pull recovers the overcapture (core)',
+        text: 'The customer\'s ACH pull settles (the ACH recipe books its pending and return window). Debit ACH receivables, credit the claim; debit ACH originations, credit FBO. Claim and FBO rise together, so the rule holds.',
+        tx: [T('ach', 'claim', X, 'ACH · ' + OC_LOAN, 'core'), T('acho', 'cfbo', X, 'ACH · ' + OC_LOAN, 'core')],
+      });
+      steps.push({
+        title: '10 — Apply the claim to the receivable (core)',
+        text: `Debit the claim, credit the overcapture receivable: the exposure is cleared. Paired cash leg: debit FBO, credit Funding, which refills the buffer the company advanced. The receivable and core Funding are back where they started.`,
+        tx: [T('claim', 'ocr', X, OC_LOAN + ' recovery', 'core'), T('cfbo', 'cfund', X, OC_LOAN + ' recovery', 'core')],
+      });
+      steps.push({
+        title: '11 — BAI2: the recovered cash returns to the buffer (bank ledger)',
+        text: `The bank file shows the ACH credit landing in FBO (debit bank FED ACH, credit bank FBO) and the $${X} sweep from FBO back to Funding (debit bank FBO, credit bank Funding; the sweep is assumed).`,
+        tx: [T('bkAch', 'fbo', X, 'BAI2 · ACH credit', 'bank'), T('fbo', 'fund', X, 'BAI2 · sweep', 'bank')],
+      });
+    } else if (oc === 'written') {
+      steps.push({
+        title: '9 — Later: unrecoverable, written off (core)',
+        text: `Debit the write-off expense, credit the overcapture receivable. The $${X} loss is booked and the receivable is zero. Funding stays $${X} short in core and at the bank until the company tops it up (not modeled).`,
+        tx: [T('wo', 'ocr', X, OC_LOAN + ' write-off', 'core')],
+      });
+    }
+    return steps;
+  }
+
+  function layout() {
+    N.ctrlA.y = model === 'single' ? 160 : 70;
+    N.ctrlA.title = model === 'single' ? 'Loan Control' : 'Loan Control · A';
+    N.ctrlA.sub = model === 'single' ? 'liability · all partners' : 'liability · per partner';
+    N.ctrlB.hidden = model === 'single';
+    N.ach.hidden = N.acho.hidden = N.bkAch.hidden = oc !== 'recovered';
+    N.wo.hidden = oc !== 'written';
+    N.ocr.hidden = oc === 'none';
+  }
+
+  const gZones = $('#zones'), gNodes = $('#nodes'), gArrows = $('#arrows');
+  const refs = {};
+
+  function drawStatic() {
+    gZones.innerHTML = '';
+    gNodes.innerHTML = '';
+    el('rect', { x: 20, y: 40, width: 1360, height: 395, rx: 10, fill: 'var(--zone)', stroke: 'var(--panel-border)' }, gZones);
+    el('text', { x: 36, y: 62, class: 'lbl-zone', fill: 'var(--text-dim)' }, gZones).textContent = 'CORE LEDGER — booked from our events: loan, card, network files and Treasury';
+    el('rect', { x: 20, y: 450, width: 1360, height: 300, rx: 10, fill: 'var(--zone)', stroke: 'var(--panel-border)' }, gZones);
+    el('text', { x: 36, y: 472, class: 'lbl-zone', fill: 'var(--text-dim)' }, gZones).textContent = 'BANK LEDGER — booked only from BAI2 files';
+    for (const id in N) {
+      const n = N[id];
+      const g = el('g', { class: 'node', 'data-id': id }, gNodes);
+      el('rect', { x: n.x, y: n.y, width: W, height: H, rx: 6, fill: `var(--${n.role}-fill)`, stroke: `var(--${n.role})`, 'stroke-width': 1.5 }, g);
+      el('text', { x: n.x + W / 2, y: n.y + 20, class: 'lbl-title', 'text-anchor': 'middle', fill: `var(--${n.role})` }, g).textContent = n.title;
+      el('text', { x: n.x + W / 2, y: n.y + 34, class: 'lbl-sub', 'text-anchor': 'middle', fill: 'var(--text-dim)' }, g).textContent = n.sub;
+      const bal = el('text', { x: n.x + W / 2, y: n.y + 53, class: 'lbl-bal', 'text-anchor': 'middle', fill: 'var(--text)' }, g);
+      refs[id] = { g, bal, rect: g.children[0], title: g.children[1], sub: g.children[2] };
+    }
+  }
+
+  function applyLayout() {
+    for (const id in N) {
+      const n = N[id], r = refs[id];
+      const late = n.showFrom !== undefined && idx < n.showFrom; // appears when its step is reached
+      r.g.style.display = n.hidden || late ? 'none' : '';
+      r.rect.setAttribute('y', n.y);
+      r.title.setAttribute('y', n.y + 20);
+      r.sub.setAttribute('y', n.y + 34);
+      r.bal.setAttribute('y', n.y + 53);
+      r.title.textContent = n.title;
+      r.sub.textContent = n.sub;
+    }
+  }
+
+  const money = (v, abs) => {
+    const s = '$' + Math.abs(v).toLocaleString();
+    if (abs) return v < 0 ? '−' + s : s;
+    return v === 0 ? '$0' : (v < 0 ? '−' : '+') + s;
+  };
+
+  function anchor(a, b) {
+    const ca = { x: a.x + W / 2, y: a.y + H / 2 }, cb = { x: b.x + W / 2, y: b.y + H / 2 };
+    const dx = cb.x - ca.x, dy = cb.y - ca.y;
+    const sx = dx ? (W / 2) / Math.abs(dx) : Infinity, sy = dy ? (H / 2) / Math.abs(dy) : Infinity;
+    const t = Math.min(sx, sy);
+    return { x: ca.x + dx * t, y: ca.y + dy * t };
+  }
+
+  const steps = [];
+  function rebuild() { layout(); steps.length = 0; steps.push(...buildSteps()); }
+
+  // Balances as Quill would return them: debits and credits, read by the account's kind.
+  function balances(upTo) {
+    const D = {}, C = {};
+    for (const id in N) { D[id] = 0; C[id] = SEED[id] || 0; }
+    for (let i = 0; i <= upTo; i++) {
+      for (const t of steps[i].tx) {
+        if (t.mode === 'pending') continue;
+        D[t.dr] += t.amt; C[t.cr] += t.amt;
+      }
+    }
+    const bal = {};
+    for (const id in N) bal[id] = (N[id].kind === 'asset' || N[id].kind === 'expense') ? D[id] - C[id] : C[id] - D[id];
+    return bal;
+  }
+
+  function render() {
+    applyLayout();
+    const bal = balances(idx);
+
+    for (const id in N) {
+      const n = N[id], r = refs[id];
+      r.bal.textContent = money(bal[id], n.abs);
+      r.g.classList.remove('active', 'alarm', 'over');
+      if ((id === 'ocr' || id === 'wo') && bal[id] !== 0) r.g.classList.add('over');
+      if (idx >= DISB_IDX && (id === 'ctrlA' || (id === 'ctrlB' && !n.hidden)) && bal[id] !== 0) r.g.classList.add('alarm');
+    }
+
+    gArrows.innerHTML = '';
+    const cur = steps[idx];
+    const groups = {};
+    for (const t of cur.tx) {
+      const k = t.dr + '>' + t.cr + '>' + t.ledger + '>' + t.mode;
+      (groups[k] = groups[k] || { dr: t.dr, cr: t.cr, ledger: t.ledger, mode: t.mode, amt: 0, n: 0 });
+      groups[k].amt += t.amt; groups[k].n += 1;
+    }
+    const list = Object.values(groups);
+    list.forEach((g) => {
+      refs[g.dr].g.classList.add('active');
+      refs[g.cr].g.classList.add('active');
+      let a = anchor(N[g.dr], N[g.cr]), b = anchor(N[g.cr], N[g.dr]);
+      const paired = list.some((o) => o.dr === g.cr && o.cr === g.dr && o.ledger === g.ledger);
+      let px = 0, py = 0;
+      if (paired) {
+        const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+        const sgn = g.dr < g.cr ? 1 : -1;
+        px = (-(b.y - a.y) / len) * 9 * sgn; py = ((b.x - a.x) / len) * 9 * sgn;
+        a = { x: a.x + px, y: a.y + py }; b = { x: b.x + px, y: b.y + py };
+      }
+      const col = g.ledger === 'bank' ? 'var(--store)' : 'var(--service)';
+      const mk = g.ledger === 'bank' ? 'arrowBank1' : 'arrowCore1';
+      const grp = el('g', { class: 'arrow' }, gArrows);
+      el('path', {
+        d: `M${a.x},${a.y} L${b.x},${b.y}`, stroke: col, 'stroke-width': 1.6, fill: 'none',
+        'stroke-dasharray': g.mode === 'pending' ? '6,4' : '', 'marker-end': `url(#${mk})`,
+      }, grp);
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      const amtLabel = `$${g.amt.toLocaleString()}${g.n > 1 ? ' ×' + g.n : ''}`;
+      if (paired) {
+        el('text', { x: mx + px * 1.6, y: my + 3, class: 'lbl-edge', fill: col, 'text-anchor': px > 0 ? 'start' : 'end' }, grp).textContent = `${idx} · ${amtLabel}`;
+      } else {
+        el('text', { x: mx - 4, y: my - 6, class: 'lbl-step', fill: col, 'text-anchor': 'end' }, grp).textContent = idx;
+        el('text', { x: mx, y: my - 6, class: 'lbl-edge', fill: 'var(--text-dim)' }, grp).textContent = amtLabel;
+      }
+    });
+
+    $('#caption').innerHTML = `<b>${cur.title}</b>${cur.text}`;
+    $('#stepcount').textContent = `${idx} / ${steps.length - 1}`;
+    $('#prev').disabled = idx === 0;
+    $('#next').disabled = idx === steps.length - 1;
+    $('#play').textContent = timer ? 'Pause' : 'Play';
+
+    const rows = [];
+    for (let i = 0; i <= idx; i++) {
+      for (const t of steps[i].tx) {
+        const flag = t.mode === 'pending' ? '<span class="tag pending">pending</span>' : (t.mode === 'post' ? '<span class="tag pending">post</span>' : '');
+        rows.push(`<tr class="${i === idx ? 'new' : ''}"><td>${i}</td><td><span class="tag ${t.ledger}">${t.ledger}</span>${flag}</td>` +
+          `<td>${N[t.dr].title}</td><td>${N[t.cr].title}</td><td>$${t.amt}</td><td>${t.key}</td></tr>`);
+      }
+    }
+    $('#log').innerHTML = rows.length
+      ? `<table class="log"><tr><th>Step</th><th>Ledger</th><th>Debit</th><th>Credit</th><th>Amt</th><th>Key</th></tr>${rows.join('')}</table>`
+      : '<span class="empty">No transfers yet.</span>';
+
+    renderReport(bal);
+  }
+
+  // ---- checks ----
+  const card = (cls, head, body) => `<div class="verdict ${cls}"><b>${head}</b>${body || ''}</div>`;
+
+  function invariantHtml(bal) {
+    const claims = Math.max(0, bal.claim);
+    const ok = claims === bal.cfbo;
+    return card(ok ? 'ok' : 'fire', `Core FBO = Σ non-negative customer claim: ${ok ? 'holds' : 'BROKEN'}`,
+      `Customer claim: $${claims}<br>Core FBO: $${bal.cfbo}`);
+  }
+
+  function networkHtml(bal) {
+    const sales = tot(cleared), ich = ICH * LOANS.length;
+    const csvNet = sales - ich, vss = csvNet; // VSS-115 as received
+    const paidKnown = idx >= BANK_IDX;
+    const controlOk = csvNet === vss;
+    const setOk = !paidKnown || bal.cset === bal.settle;
+    return card(controlOk ? 'ok' : 'fire', `VSS-115 control total: ${controlOk ? 'ties' : 'DOES NOT TIE'}`,
+      '<table class="tie">' +
+      `<tr><td>Σ CSV sales (cleared)</td><td>$${sales}</td></tr>` +
+      `<tr><td>Σ CSV interchange</td><td>−$${ich}</td></tr>` +
+      `<tr class="total"><td>Σ CSV net</td><td>$${csvNet}</td></tr>` +
+      `<tr><td>VSS-115 net</td><td>$${vss}</td></tr></table>`) +
+      card(setOk ? 'ok' : 'fire', `Settlement, core vs bank: ${paidKnown ? (setOk ? 'ties' : 'DOES NOT TIE') : 'waiting for BAI2 (step 7)'}`,
+        `Core Settlement: $${bal.cset}` + (paidKnown ? `<br>Bank Settlement: $${bal.settle} (network paid $${bal.bkNet}). What is left is interchange.` : ''));
+  }
+
+  function controlHtml(bal) {
+    const ids = model === 'single' ? ['ctrlA'] : ['ctrlA', 'ctrlB'];
+    const lines = ids.map((id) => `${N[id].title}: ${money(bal[id])}`);
+    const firing = ids.some((id) => bal[id] !== 0);
+    return card(firing ? 'fire' : 'ok', `Loan Control alarm: ${firing ? 'FIRING' : 'silent'}`, lines.join('<br>'));
+  }
+
+  function matchHtml(bal) {
+    const S = SCEN[scen];
+    const done = new Set([...S.disb.A.loans, ...S.disb.B.loans]);
+    const unfunded = LOANS.filter((l) => !done.has(l.id));
+    const unapplied = ['A', 'B'].filter((p) => S.disb[p].extra).map((p) => ({ p, amt: S.disb[p].extra }));
+    const ids = model === 'single' ? ['ctrlA'] : ['ctrlA', 'ctrlB'];
+    const firing = ids.some((id) => bal[id] !== 0);
+    let out = '';
+    if (!firing && (unfunded.length || unapplied.length)) {
+      out += card('silent', 'The control balance hides this', 'Errors offset inside one account. Only the per-loan match sees them.');
+    }
+    const bad = unfunded.length || unapplied.length;
+    let body = '';
+    if (bad) {
+      body = '<ul class="report-list">' +
+        unfunded.map((l) => `<li>${l.id} · partner ${l.p} · $${l.amt}: authorized day 0, no disbursement event</li>`).join('') +
+        unapplied.map((u) => `<li>Partner ${u.p} · $${u.amt}: disbursement matches no loan</li>`).join('') + '</ul>';
+    }
+    out += card(bad ? 'fire' : 'ok', 'Per-loan match: ' + (bad ? `${unfunded.length} without disbursement, ${unapplied.length} unapplied` : 'every loan disbursed'), body);
+    return out;
+  }
+
+  function exposureHtml(bal) {
+    const open = bal.ocr, written = bal.wo;
+    const head = open ? `$${open} open` : (written ? 'written off' : 'none');
+    const body = open ? `Overcapture receivable for ${OC_LOAN}: $${open} (owed beyond the loan)`
+      : (written ? `$${written} loss booked to the write-off expense` : 'No overcapture receivable has a balance.');
+    return card(open ? 'fire' : (written ? 'silent' : 'ok'), `Overcapture exposure: ${head}`, body);
+  }
+
+  function bankHtml(bal) {
+    let rows = '', bad = false;
+    for (const p of ['A', 'B']) {
+      const disb = -bal['co' + p], wired = -bal['bk' + p], diff = disb - wired;
+      if (diff) bad = true;
+      rows += `<tr><td>Partner ${p}</td><td>$${disb}</td><td>$${wired}</td><td>${diff === 0 ? 'ties' : (diff > 0 ? 'short $' : 'over $') + Math.abs(diff)}</td></tr>`;
+    }
+    const gap = bal.cfund - bal.fund; // core above bank = disbursed but not wired
+    return card(bad ? 'fire' : 'ok', `Treasury disbursed vs bank wire: ${bad ? 'DIFFERS' : 'ties'}`,
+      '<table class="tie"><tr><th></th><th>Treasury (core)</th><th>BAI2 wire</th><th>Result</th></tr>' + rows + '</table>') +
+      card(gap === 0 ? 'ok' : 'silent', `Funding, core vs bank buffer: ${gap === 0 ? 'ties' : 'differs by the wire gap above'}`,
+        `Core Funding: $${bal.cfund}<br>Bank Funding buffer: $${bal.fund}`);
+  }
+
+  function renderReport(bal) {
+    const parts = [];
+    if (idx >= AUTH_IDX) parts.push(invariantHtml(bal));
+    if (idx >= NET_IDX) parts.push(networkHtml(bal));
+    if (idx >= DISB_IDX) parts.push(controlHtml(bal), matchHtml(bal), exposureHtml(bal));
+    if (idx >= BANK_IDX) parts.push(bankHtml(bal));
+    $('#report').innerHTML = parts.length ? parts.join('') : '<span class="empty">Checks appear from step 2.</span>';
+  }
+
+  // ---- controls ----
+  function stop() { if (timer) { clearInterval(timer); timer = null; } }
+  function go(i) { idx = Math.max(0, Math.min(steps.length - 1, i)); render(); }
+  function setOpt(seg, v, apply) {
+    seg.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === v)));
+    apply(v);
+  }
+
+  $('#scenSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    stop(); setOpt($('#scenSeg'), b.dataset.v, (v) => { scen = v; });
+    rebuild(); go(Math.max(idx, BANK_IDX));
+  });
+  $('#modelSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    stop(); setOpt($('#modelSeg'), b.dataset.v, (v) => { model = v; });
+    rebuild(); go(Math.max(idx, BANK_IDX));
+  });
+  $('#ocSeg').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    stop(); setOpt($('#ocSeg'), b.dataset.v, (v) => { oc = v; });
+    rebuild(); go(steps.length - 1);
+  });
+  $('#prev').onclick = () => { stop(); go(idx - 1); };
+  $('#next').onclick = () => { stop(); go(idx + 1); };
+  $('#reset').onclick = () => { stop(); go(0); };
+  $('#play').onclick = () => {
+    if (timer) { stop(); render(); return; }
+    if (idx === steps.length - 1) idx = 0;
+    timer = setInterval(() => {
+      if (idx >= steps.length - 1) { stop(); render(); return; }
+      go(idx + 1);
+    }, 2400);
+    go(idx + (idx === 0 ? 1 : 0));
+  };
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowRight') { stop(); go(idx + 1); }
+    if (e.key === 'ArrowLeft') { stop(); go(idx - 1); }
+  });
+
+  // deep link: #step=8&scen=mask&model=single&oc=recovered
+  const q = new URLSearchParams(location.hash.slice(1));
+  if (SCEN[q.get('scen')]) { scen = q.get('scen'); setOpt($('#scenSeg'), scen, () => {}); }
+  if (q.get('model') === 'single' || q.get('model') === 'per') { model = q.get('model'); setOpt($('#modelSeg'), model, () => {}); }
+  if (['none', 'open', 'recovered', 'written'].includes(q.get('oc'))) { oc = q.get('oc'); setOpt($('#ocSeg'), oc, () => {}); }
+
+  layout();
+  drawStatic();
+  rebuild();
+  idx = Math.max(0, Math.min(steps.length - 1, Number(q.get('step')) || 0));
+  render();
+})();
+</script>
+</html>

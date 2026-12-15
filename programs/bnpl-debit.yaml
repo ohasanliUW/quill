@@ -1,0 +1,122 @@
+# A debit card whose purchases are funded by a buy-now-pay-later loan taken
+# before the swipe. Loan matching happens elsewhere; this program only ledgers.
+#
+# Two ledgers, kept apart so TigerBeetle itself refuses a transfer between them:
+#
+#   core  What the product knows: customers' claims and our own books. Account
+#         names have no prefix.
+#   bank  What the bank knows: its real accounts, and nothing about customers.
+#         Account names start with `bank:`.
+#
+# Reconciliation makes the two ledgers agree: the same transactions and the
+# same balances. LO, AO, S, P&L and ADJ exist on both, under the same name
+# except for the `bank:` prefix; the FBO and Funding exist only on the bank
+# ledger, because each is the sum of many claims on the core ledger:
+#
+#   Sum of the balances of every user claim U_i        = bank FBO
+#   Sum of the balances of every user loan account L_i = bank Funding
+#
+# User claims U_i and user loan accounts L_i are customer claims, so they are
+# opened over the API and never declared here: U_i against the FBO, L_i against
+# Funding. Both live on the core ledger.
+
+program_id: bnpl-debit
+processor: marqeta
+currencies: [USD]
+
+internal_accounts:
+  # ------------------------------------------------------------------ bank --
+
+  # The pooled deposit at the sponsor bank, held for the benefit of customers.
+  # User claims are claims on it.
+  - type: fbo
+    currency: USD
+    name: bank:assets:fbo:usd
+    sponsor_bank: Test Bank
+    bank_account_number: "900002"
+    account_holder_name: BNPL Debit FBO
+    ledger: bank
+
+  # The pooled account that backs the loans. User loan accounts are claims on it.
+  # An FBO type for the same reason as the account above: it is a bank account
+  # whose balance is the sum of claims.
+  - type: fbo
+    currency: USD
+    name: bank:assets:funding:usd
+    sponsor_bank: Test Bank
+    bank_account_number: "900003"
+    account_holder_name: BNPL Debit Funding
+    ledger: bank
+
+  # Loan Originations (LO).
+  - type: liability
+    currency: USD
+    name: bank:liabilities:loan-origination:usd
+    description: Loan Originations
+    is_program_account: true
+    ledger: bank
+
+  # ACH Originations (AO).
+  - type: settlement
+    currency: USD
+    name: bank:assets:ach-originations:usd
+    description: ACH Originations
+    is_program_account: true
+    ledger: bank
+
+  # Settlement (S).
+  - type: settlement
+    currency: USD
+    name: bank:assets:settlement:usd
+    description: Settlement
+    is_program_account: true
+    ledger: bank
+
+  # Interchange Revenue (P&L).
+  - type: revenue
+    currency: USD
+    name: bank:revenue:interchange:usd
+    description: Interchange Revenue
+    is_program_account: true
+    ledger: bank
+
+  # Adjustment (ADJ).
+  - type: suspense
+    currency: USD
+    name: bank:assets:adjustment:usd
+    description: Adjustment
+    is_program_account: true
+    ledger: bank
+
+  # ------------------------------------------------------------------ core --
+  # Our own books: what the product posts as it happens. Not bank accounts.
+
+  - type: liability
+    currency: USD
+    name: liabilities:loan-origination:usd
+    description: Loan Originations
+    is_program_account: false
+
+  - type: settlement
+    currency: USD
+    name: assets:ach-originations:usd
+    description: ACH Originations
+    is_program_account: false
+
+  - type: settlement
+    currency: USD
+    name: assets:settlement:usd
+    description: Settlement
+    is_program_account: false
+
+  - type: revenue
+    currency: USD
+    name: revenue:interchange:usd
+    description: Interchange Revenue
+    is_program_account: false
+
+  - type: suspense
+    currency: USD
+    name: assets:adjustment:usd
+    description: Adjustment
+    is_program_account: false

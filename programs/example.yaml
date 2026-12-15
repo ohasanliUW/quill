@@ -1,0 +1,17 @@
+# One card program. Copy this file, change the ids, and point
+# QUILL_PROGRAMS_DIR at the directory that holds your copies.
+# See docs/onboarding.md for every field.
+
+program_id: acme-debit        # a-z 0-9 _ -, up to 63 characters. Never changes.
+processor: marqeta            # stripe | marqeta | direct
+
+# The currencies the program works in. Each gets a TigerBeetle ledger of its
+# own when the program is onboarded, and no other currency can be used
+# afterwards. The currencies of internal_accounts are always included, so
+# list only the ones that have no account here.
+currencies: [USD]
+
+# Internal accounts are opened in order. See docs/onboarding.md for the fields
+# of each type, and for `ledger`. Customer claims are not declared
+# here: open them over the API once the program exists.
+internal_accounts: []

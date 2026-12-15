@@ -1,0 +1,728 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TigerBeetle Ledger Guide: the Bar for a Postgres Ledger</title><style>
+:root{--bg:#fff;--fg:#1f2328;--muted:#656d76;--border:#d0d7de;--code-bg:#f6f8fa;--accent:#0969da;
+--quote:#ddf4ff;--head:#f0f3f6}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--muted:#8b949e;
+--border:#30363d;--code-bg:#161b22;--accent:#58a6ff;--quote:#12263f;--head:#161b22}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);
+font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+.layout{display:flex;max-width:1400px;margin:0 auto}
+nav{position:sticky;top:0;align-self:flex-start;height:100vh;overflow:auto;width:300px;
+flex:none;padding:24px 16px;border-right:1px solid var(--border);font-size:14px}
+nav h2{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--muted);margin:0 0 8px}
+nav a{display:block;padding:3px 0;color:var(--fg);text-decoration:none}
+nav a:hover{color:var(--accent)}
+nav a.sub{padding-left:14px;color:var(--muted);font-size:13px}
+main{min-width:0;flex:1;padding:32px 48px 96px;max-width:960px}
+h1,h2,h3,h4{line-height:1.25;scroll-margin-top:16px}
+h1{font-size:2em;border-bottom:1px solid var(--border);padding-bottom:.3em}
+h2{font-size:1.5em;border-bottom:1px solid var(--border);padding-bottom:.3em;margin-top:2em}
+h3{font-size:1.2em;margin-top:1.6em}
+a{color:var(--accent)}
+code{font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;background:var(--code-bg);
+padding:.15em .35em;border-radius:4px}
+pre{background:var(--code-bg);border:1px solid var(--border);border-radius:6px;padding:14px 16px;
+overflow:auto;line-height:1.45}
+pre code{background:none;padding:0;font-size:12.5px}
+table{border-collapse:collapse;display:block;overflow:auto;max-width:100%;margin:1em 0}
+th,td{border:1px solid var(--border);padding:6px 12px;vertical-align:top}
+th{background:var(--head)}
+tr:nth-child(even) td{background:color-mix(in srgb,var(--head) 50%,transparent)}
+blockquote{margin:1em 0;padding:.5em 1em;border-left:4px solid var(--accent);background:var(--quote);
+border-radius:0 6px 6px 0}
+blockquote p{margin:.3em 0}
+hr{border:0;border-top:1px solid var(--border);margin:2em 0}
+ul.tasks{list-style:none;padding-left:1.2em}
+ul.tasks li input{margin-right:.5em}
+li{margin:.2em 0}
+.src{display:inline-block;font-size:12px;color:var(--muted)}
+@media (max-width:900px){nav{display:none}main{padding:20px}}
+@media print{nav{display:none}main{max-width:none}}
+</style></head><body><div class="layout"><nav><h2>Contents</h2><a href="#table-of-contents">Table of contents</a><a href="#1-where-the-logic-lives">1. Where the logic lives</a><a href="#2-the-data-model">2. The data model</a><a class="sub" href="#account-128-bytes">Account (128 bytes)</a><a class="sub" href="#transfer-128-bytes">Transfer (128 bytes)</a><a class="sub" href="#one-more-tiny-record-transferpending">One more tiny record: <code>TransferPending</code></a><a class="sub" href="#no-stored-balance">No stored balance</a><a class="sub" href="#why-four-counters-instead-of-one-balance">Why four counters instead of one balance</a><a class="sub" href="#example-the-state-after-one-pending-transfer">Example: the state after one pending transfer</a><a href="#3-core-principle-double-entry-as-the-only-write-primitive">3. Core principle: double entry as the only write primitive</a><a class="sub" href="#example-one-to-many-fees">Example: one-to-many (fees)</a><a class="sub" href="#example-many-to-many-through-a-control-account">Example: many-to-many through a control account</a><a class="sub" href="#example-currency-exchange">Example: currency exchange</a><a class="sub" href="#amounts-are-integers">Amounts are integers</a><a href="#4-immutability-and-corrections">4. Immutability and corrections</a><a class="sub" href="#corrections-are-new-transfers">Corrections are new transfers</a><a href="#5-balance-constraints-the-account-flags">5. Balance constraints (the account flags)</a><a class="sub" href="#pessimistic-reservation">Pessimistic reservation</a><a class="sub" href="#example-wallet-that-cant-overdraft">Example: wallet that can't overdraft</a><a class="sub" href="#upper-and-lower-bounds">Upper and lower bounds</a><a href="#6-transfer-lifecycle">6. Transfer lifecycle</a><a class="sub" href="#state-changes-per-operation">State changes per operation</a><a class="sub" href="#post-rules-state_machinezig4099-4112">Post rules (<code>state_machine.zig:4099-4112</code>)</a><a class="sub" href="#void-rules">Void rules</a><a class="sub" href="#what-a-postvoid-transfer-must-match">What a post/void transfer must match</a><a class="sub" href="#resolve-once">Resolve once</a><a class="sub" href="#expiry">Expiry</a><a class="sub" href="#example-partial-post">Example: partial post</a><a href="#7-balancing-transfers-and-closing-accounts">7. Balancing transfers and closing accounts</a><a class="sub" href="#balancing-transfers">Balancing transfers</a><a class="sub" href="#closing-accounts">Closing accounts</a><a href="#8-atomic-chains-linked">8. Atomic chains (<code>linked</code>)</a><a class="sub" href="#example">Example</a><a href="#9-idempotency-and-the-validation-order">9. Idempotency and the validation order</a><a class="sub" href="#idempotency">Idempotency</a><a class="sub" href="#validation-order-for-a-plain-transfer-state_machinezig3703-3887">Validation order for a plain transfer (<code>state_machine.zig:3703-3887</code>)</a><a href="#10-history-time-and-invariants">10. History, time and invariants</a><a class="sub" href="#history-account_event-line-4379">History (<code>account_event</code>, line 4379)</a><a class="sub" href="#time">Time</a><a class="sub" href="#invariants-the-tests-check-auditor">Invariants the tests check (auditor)</a><a href="#11-postgres-mapping-each-principle">11. Postgres: mapping each principle</a><a href="#12-postgres-schema-sketch">12. Postgres: schema sketch</a><a href="#13-postgres-create_transfer-sketch">13. Postgres: <code>create_transfer</code> sketch</a><a class="sub" href="#example-calls">Example calls</a><a href="#14-postgres-postvoid-expiry-chains">14. Postgres: post/void, expiry, chains</a><a class="sub" href="#post-void-follow-tb-lines-4036-4294">Post / void (follow TB lines 4036-4294)</a><a class="sub" href="#expiry-sweeper">Expiry sweeper</a><a class="sub" href="#chains">Chains</a><a href="#15-postgres-concurrency-and-the-hot-account-problem">15. Postgres: concurrency and the hot-account problem</a><a class="sub" href="#what-tb-doesnt-have-to-think-about">What TB doesn't have to think about</a><a class="sub" href="#hot-accounts">Hot accounts</a><a class="sub" href="#global-ordering">Global ordering</a><a href="#16-postgres-reconciliation-the-auditor">16. Postgres: reconciliation (the auditor)</a><a href="#17-conformance-checklist-the-bar">17. Conformance checklist (the "bar")</a><a href="#18-things-tb-deliberately-does-not-do">18. Things TB deliberately does not do</a><a class="sub" href="#things-i-did-not-read">Things I did not read</a></nav><main><h1 id="tigerbeetle-ledger-guide-the-bar-for-a-postgres-ledger">TigerBeetle Ledger Guide: the Bar for a Postgres Ledger</h1>
+<p>Purpose: record how TigerBeetle (TB) does ledgering, ignoring its consensus, storage and performance internals, so a Postgres ledger can be measured against it.</p>
+<p>How to read this document:</p>
+<ul>
+<li><strong>Parts 1-10</strong> describe what TB does. Every claim cites the file and line in <code>tigerbeetle/src/</code> (or <code>tigerbeetle/docs/</code>) that I read.</li>
+<li><strong>Part 11 onward</strong> is my proposal for Postgres. It is a sketch and has not been run. Treat it as a starting point.</li>
+<li>Line numbers refer to the checkout in this directory and will drift on upgrade.</li>
+</ul>
+<hr>
+<h2 id="table-of-contents">Table of contents</h2>
+<ol>
+<li>Where the logic lives</li>
+<li>The data model</li>
+<li>Core principle: double entry as the only write primitive</li>
+<li>Immutability and corrections</li>
+<li>Balance constraints (the account flags)</li>
+<li>Transfer lifecycle: plain, pending, post, void, expire</li>
+<li>Balancing transfers and closing accounts</li>
+<li>Atomic chains (<code>linked</code>)</li>
+<li>Idempotency and the validation order</li>
+<li>History, time and invariants</li>
+<li>Postgres: mapping each principle</li>
+<li>Postgres: schema sketch</li>
+<li>Postgres: <code>create_transfer</code> sketch</li>
+<li>Postgres: post/void, expiry, chains</li>
+<li>Postgres: concurrency and the hot-account problem</li>
+<li>Postgres: reconciliation (the auditor)</li>
+<li>Conformance checklist (the "bar")</li>
+<li>Things TB deliberately does not do</li>
+</ol>
+<hr>
+<h2 id="1-where-the-logic-lives">1. Where the logic lives</h2>
+<table><thead><tr><th style="text-align:left">Concern</th><th style="text-align:left">Location</th></tr></thead><tbody><tr><td style="text-align:left">Account/Transfer structs, flags, pending status</td><td style="text-align:left"><code>src/tigerbeetle.zig:10-148</code></td></tr><tr><td style="text-align:left">Error codes in precedence order</td><td style="text-align:left"><code>src/tigerbeetle.zig:153-400</code></td></tr><tr><td style="text-align:left"><code>create_account</code></td><td style="text-align:left"><code>src/state_machine.zig:3587</code></td></tr><tr><td style="text-align:left"><code>create_transfer</code> (plain/pending/balancing/closing)</td><td style="text-align:left"><code>src/state_machine.zig:3693</code></td></tr><tr><td style="text-align:left">Idempotency comparison</td><td style="text-align:left"><code>src/state_machine.zig:3971</code> (<code>create_transfer_exists</code>)</td></tr><tr><td style="text-align:left">Post/void a pending transfer</td><td style="text-align:left"><code>src/state_machine.zig:4036</code></td></tr><tr><td style="text-align:left">Batch execution and linked-chain rollback</td><td style="text-align:left"><code>src/state_machine.zig:2976</code> (<code>execute_create</code>)</td></tr><tr><td style="text-align:left">Burned ids on transient failure</td><td style="text-align:left"><code>src/state_machine.zig:3189</code> (<code>transient_error</code>)</td></tr><tr><td style="text-align:left">History row on every state change</td><td style="text-align:left"><code>src/state_machine.zig:4379</code> (<code>account_event</code>)</td></tr><tr><td style="text-align:left">Expiry of pending transfers</td><td style="text-align:left"><code>src/state_machine.zig:5243</code> (<code>ExpirePendingTransfersWorker.execute</code>)</td></tr><tr><td style="text-align:left">Independent invariant model used in tests</td><td style="text-align:left"><code>src/state_machine/auditor.zig</code></td></tr><tr><td style="text-align:left">Design intent</td><td style="text-align:left"><code>docs/concepts/debit-credit.md</code>, <code>docs/coding/two-phase-transfers.md</code>, <code>docs/coding/data-modeling.md</code>, <code>docs/coding/recipes/*</code></td></tr></tbody></table>
+<p>Everything outside these files is infrastructure. The ledger is about 1,500 lines of rules.</p>
+<hr>
+<h2 id="2-the-data-model">2. The data model</h2>
+<p>Two entities, nothing else.</p>
+<h3 id="account-128-bytes">Account (128 bytes)</h3>
+<table><thead><tr><th style="text-align:left">Field</th><th style="text-align:left">Type</th><th style="text-align:left">Meaning</th></tr></thead><tbody><tr><td style="text-align:left"><code>id</code></td><td style="text-align:left">u128</td><td style="text-align:left">Unique across the cluster. Also the idempotency key.</td></tr><tr><td style="text-align:left"><code>debits_pending</code></td><td style="text-align:left">u128</td><td style="text-align:left">Sum of reserved (not yet posted) debits.</td></tr><tr><td style="text-align:left"><code>debits_posted</code></td><td style="text-align:left">u128</td><td style="text-align:left">Sum of settled debits.</td></tr><tr><td style="text-align:left"><code>credits_pending</code></td><td style="text-align:left">u128</td><td style="text-align:left">Sum of reserved credits.</td></tr><tr><td style="text-align:left"><code>credits_posted</code></td><td style="text-align:left">u128</td><td style="text-align:left">Sum of settled credits.</td></tr><tr><td style="text-align:left"><code>ledger</code></td><td style="text-align:left">u32</td><td style="text-align:left">Currency or asset type. Must be non-zero.</td></tr><tr><td style="text-align:left"><code>code</code></td><td style="text-align:left">u16</td><td style="text-align:left">Chart-of-accounts type (asset, liability, clearing...). Must be non-zero.</td></tr><tr><td style="text-align:left"><code>user_data_128/64/32</code></td><td style="text-align:left"></td><td style="text-align:left">Opaque, indexed pointers into your own systems.</td></tr><tr><td style="text-align:left"><code>flags</code></td><td style="text-align:left">u16</td><td style="text-align:left">See below.</td></tr><tr><td style="text-align:left"><code>timestamp</code></td><td style="text-align:left">u64</td><td style="text-align:left">Assigned by the cluster, unique and monotonic.</td></tr></tbody></table>
+<p>Account flags: <code>linked</code>, <code>debits_must_not_exceed_credits</code>, <code>credits_must_not_exceed_debits</code>, <code>history</code>, <code>imported</code>, <code>closed</code>.</p>
+<h3 id="transfer-128-bytes">Transfer (128 bytes)</h3>
+<table><thead><tr><th style="text-align:left">Field</th><th style="text-align:left">Meaning</th></tr></thead><tbody><tr><td style="text-align:left"><code>id</code></td><td style="text-align:left">Unique. Idempotency key.</td></tr><tr><td style="text-align:left"><code>debit_account_id</code>, <code>credit_account_id</code></td><td style="text-align:left">Exactly one of each.</td></tr><tr><td style="text-align:left"><code>amount</code></td><td style="text-align:left">u128, in the smallest unit of the asset.</td></tr><tr><td style="text-align:left"><code>pending_id</code></td><td style="text-align:left">Set only when posting or voiding a pending transfer.</td></tr><tr><td style="text-align:left"><code>timeout</code></td><td style="text-align:left">Seconds. Only valid on pending transfers.</td></tr><tr><td style="text-align:left"><code>ledger</code>, <code>code</code></td><td style="text-align:left">Must match the accounts and be non-zero.</td></tr><tr><td style="text-align:left"><code>user_data_*</code></td><td style="text-align:left">Opaque.</td></tr><tr><td style="text-align:left"><code>flags</code></td><td style="text-align:left"><code>linked</code>, <code>pending</code>, <code>post_pending_transfer</code>, <code>void_pending_transfer</code>, <code>balancing_debit</code>, <code>balancing_credit</code>, <code>closing_debit</code>, <code>closing_credit</code>, <code>imported</code>.</td></tr><tr><td style="text-align:left"><code>timestamp</code></td><td style="text-align:left">Assigned by the cluster.</td></tr></tbody></table>
+<h3 id="one-more-tiny-record-transferpending">One more tiny record: <code>TransferPending</code></h3>
+<p><code>{timestamp, status}</code>, with status one of <code>none | pending | posted | voided | expired</code> (<code>tigerbeetle.zig:118</code>). It is the only mutable side-state for transfers. The transfer row itself never changes.</p>
+<h3 id="no-stored-balance">No stored balance</h3>
+<p>There is no <code>balance</code> field. The balance is derived by the application:</p>
+<ul>
+<li>Debit-normal account (assets, expenses): <code>balance = debits_posted - credits_posted</code></li>
+<li>Credit-normal account (liabilities, equity, income): <code>balance = credits_posted - debits_posted</code></li>
+</ul>
+<p>From the database's perspective the convention is arbitrary (<code>docs/coding/data-modeling.md</code>). The database only enforces the relationship between the counters through flags (Part 5).</p>
+<h3 id="why-four-counters-instead-of-one-balance">Why four counters instead of one balance</h3>
+<p>Each counter is monotonically increasing except the pending ones, which also decrease on resolve. That gives:</p>
+<ul>
+<li>An audit trail you can verify: each counter equals the sum of the relevant transfers.</li>
+<li>Reservations that don't change the posted balance.</li>
+<li>A clean basis for constraints: pending plus posted can be compared against the other side.</li>
+</ul>
+<h3 id="example-the-state-after-one-pending-transfer">Example: the state after one pending transfer</h3>
+<p>Accounts <code>A</code> (the debit side) and <code>B</code> (the credit side), both on the USD ledger.</p>
+<table><thead><tr><th style="text-align:left">Step</th><th style="text-align:right">A.debits_pending</th><th style="text-align:right">A.debits_posted</th><th style="text-align:right">B.credits_pending</th><th style="text-align:right">B.credits_posted</th></tr></thead><tbody><tr><td style="text-align:left">start</td><td style="text-align:right">0</td><td style="text-align:right">0</td><td style="text-align:right">0</td><td style="text-align:right">0</td></tr><tr><td style="text-align:left"><code>pending</code> transfer of 123</td><td style="text-align:right">123</td><td style="text-align:right">0</td><td style="text-align:right">123</td><td style="text-align:right">0</td></tr><tr><td style="text-align:left"><code>post_pending_transfer</code> of 123</td><td style="text-align:right">0</td><td style="text-align:right">123</td><td style="text-align:right">0</td><td style="text-align:right">123</td></tr></tbody></table>
+<hr>
+<h2 id="3-core-principle-double-entry-as-the-only-write-primitive">3. Core principle: double entry as the only write primitive</h2>
+<p>The conservation rule is two lines (<code>state_machine.zig:3918-3921</code>):</p>
+<pre><code class="language-zig">dr_account_new.debits_posted  += amount_actual;
+cr_account_new.credits_posted += amount_actual;</code></pre>
+<p>Consequences:</p>
+<ul>
+<li>Money never appears or disappears. For any ledger, <code>sum(debits_posted) == sum(credits_posted)</code>. This is the reconciliation invariant (Part 16).</li>
+<li>A transfer touches exactly two accounts and exactly one ledger. Rules enforced in <code>create_transfer</code>:<ul>
+<li><code>accounts_must_be_different</code> (line 3730)</li>
+<li><code>accounts_must_have_the_same_ledger</code> (line 3769)</li>
+<li><code>transfer_must_have_the_same_ledger_as_accounts</code> (line 3770)</li>
+</ul></li>
+<li>Anything bigger is composed from simple transfers (Part 8).</li>
+</ul>
+<h3 id="example-one-to-many-fees">Example: one-to-many (fees)</h3>
+<p>Customer pays 10,000; the fee is 50. All three transfers are <code>linked</code>, so they apply or fail together.</p>
+<table><thead><tr><th style="text-align:left">Debit</th><th style="text-align:left">Credit</th><th style="text-align:right">Amount</th><th style="text-align:left">linked</th></tr></thead><tbody><tr><td style="text-align:left"><code>customer</code></td><td style="text-align:left"><code>merchant</code></td><td style="text-align:right">10000</td><td style="text-align:left">true</td></tr><tr><td style="text-align:left"><code>customer</code></td><td style="text-align:left"><code>fee_income</code></td><td style="text-align:right">50</td><td style="text-align:left">false</td></tr></tbody></table>
+<h3 id="example-many-to-many-through-a-control-account">Example: many-to-many through a control account</h3>
+<p>(<code>docs/coding/recipes/multi-debit-credit-transfers.md</code>)</p>
+<table><thead><tr><th style="text-align:left">Debit</th><th style="text-align:left">Credit</th><th style="text-align:right">Amount</th><th style="text-align:left">linked</th></tr></thead><tbody><tr><td style="text-align:left"><code>A</code></td><td style="text-align:left"><code>Control</code></td><td style="text-align:right">10000</td><td style="text-align:left">true</td></tr><tr><td style="text-align:left"><code>B</code></td><td style="text-align:left"><code>Control</code></td><td style="text-align:right">50</td><td style="text-align:left">true</td></tr><tr><td style="text-align:left"><code>Control</code></td><td style="text-align:left"><code>X</code></td><td style="text-align:right">9000</td><td style="text-align:left">true</td></tr><tr><td style="text-align:left"><code>Control</code></td><td style="text-align:left"><code>Y</code></td><td style="text-align:right">1000</td><td style="text-align:left">true</td></tr><tr><td style="text-align:left"><code>Control</code></td><td style="text-align:left"><code>Z</code></td><td style="text-align:right">50</td><td style="text-align:left">false</td></tr></tbody></table>
+<p><code>Control</code> nets to zero after the chain. The docs recommend always using a control account for compound entries and only optimizing later.</p>
+<h3 id="example-currency-exchange">Example: currency exchange</h3>
+<p>Different ledgers cannot transact directly. Exchange is two same-ledger transfers through liquidity accounts owned by the liquidity provider (<code>docs/coding/recipes/currency-exchange.md</code>):</p>
+<table><thead><tr><th style="text-align:left">Ledger</th><th style="text-align:left">Debit</th><th style="text-align:left">Credit</th><th style="text-align:right">Amount</th><th style="text-align:left">linked</th></tr></thead><tbody><tr><td style="text-align:left">USD</td><td style="text-align:left"><code>A1</code></td><td style="text-align:left"><code>L1</code></td><td style="text-align:right">10000</td><td style="text-align:left">true</td></tr><tr><td style="text-align:left">INR</td><td style="text-align:left"><code>L2</code></td><td style="text-align:left"><code>A2</code></td><td style="text-align:right">824214</td><td style="text-align:left">false</td></tr></tbody></table>
+<p>A spread is a separate transfer (<code>A1</code> to <code>L1</code>, 10) in the same chain. That keeps the exchange rate and the fee separately recoverable from the history.</p>
+<h3 id="amounts-are-integers">Amounts are integers</h3>
+<p>Amounts are u128 in the smallest useful unit (cents for USD, fils for KWD). The asset scale is a property of the ledger and can't change later, so pick a generous scale up front. Changing it means a new ledger and copying accounts (<code>data-modeling.md</code>).</p>
+<hr>
+<h2 id="4-immutability-and-corrections">4. Immutability and corrections</h2>
+<ul>
+<li>Transfers are never updated or deleted.</li>
+<li>Accounts are never deleted. Their counters and the <code>closed</code> flag change, nothing else.</li>
+<li>Resolving a pending transfer inserts a new transfer. The <code>TransferPending</code> status flips from <code>pending</code> to <code>posted</code>/<code>voided</code>/<code>expired</code> (<code>transfer_update_pending_status</code>, line 4488).</li>
+<li>The <code>account_events</code> log is append-only (Part 10).</li>
+</ul>
+<h3 id="corrections-are-new-transfers">Corrections are new transfers</h3>
+<p>(<code>docs/coding/recipes/correcting-transfers.md</code>)</p>
+<p>Original, both with <code>user_data_128 = 123456</code>:</p>
+<table><thead><tr><th style="text-align:left">Debit</th><th style="text-align:left">Credit</th><th style="text-align:right">Amount</th><th style="text-align:right">code</th></tr></thead><tbody><tr><td style="text-align:left"><code>A</code></td><td style="text-align:left"><code>X</code></td><td style="text-align:right">10000</td><td style="text-align:right">600</td></tr><tr><td style="text-align:left"><code>A</code></td><td style="text-align:left"><code>Y</code></td><td style="text-align:right">50</td><td style="text-align:right">9000</td></tr></tbody></table>
+<p>Both amounts were 10% too high. Corrections go in the opposite direction, carry the same <code>user_data_128</code> and a dedicated "correction" <code>code</code>:</p>
+<table><thead><tr><th style="text-align:left">Debit</th><th style="text-align:left">Credit</th><th style="text-align:right">Amount</th><th style="text-align:right">code</th></tr></thead><tbody><tr><td style="text-align:left"><code>X</code></td><td style="text-align:left"><code>A</code></td><td style="text-align:right">1000</td><td style="text-align:right">10000</td></tr><tr><td style="text-align:left"><code>Y</code></td><td style="text-align:left"><code>A</code></td><td style="text-align:right">5</td><td style="text-align:right">10000</td></tr></tbody></table>
+<p>A correction can itself be corrected. The full timeline is permanent, and reporting layers can downsample.</p>
+<hr>
+<h2 id="5-balance-constraints-the-account-flags">5. Balance constraints (the account flags)</h2>
+<p>Two flags, mutually exclusive on one account (<code>flags_are_mutually_exclusive</code>, line 3611):</p>
+<pre><code class="language-zig">// tigerbeetle.zig:34
+debits_exceed_credits(amount) =
+    flags.debits_must_not_exceed_credits and
+    debits_pending + debits_posted + amount &gt; credits_posted
+
+// tigerbeetle.zig:39
+credits_exceed_debits(amount) =
+    flags.credits_must_not_exceed_debits and
+    credits_pending + credits_posted + amount &gt; debits_posted</code></pre>
+<table><thead><tr><th style="text-align:left">Flag</th><th style="text-align:left">Use for</th><th style="text-align:left">Effect</th></tr></thead><tbody><tr><td style="text-align:left"><code>debits_must_not_exceed_credits</code></td><td style="text-align:left">Credit-normal accounts: customer wallets, deposits (liabilities)</td><td style="text-align:left">Balance (<code>credits - debits</code>) can't go negative</td></tr><tr><td style="text-align:left"><code>credits_must_not_exceed_debits</code></td><td style="text-align:left">Debit-normal accounts: assets</td><td style="text-align:left">Balance (<code>debits - credits</code>) can't go negative</td></tr></tbody></table>
+<p>Failure codes: <code>exceeds_credits</code> (debit account would overdraw) and <code>exceeds_debits</code> (credit account would overdraw), lines 3886-3887.</p>
+<h3 id="pessimistic-reservation">Pessimistic reservation</h3>
+<p>Pending amounts count against the limit. From <code>docs/coding/two-phase-transfers.md</code>:</p>
+<blockquote><p>An account with <code>debits_must_not_exceed_credits</code> has <code>credits_posted = 100</code> and <code>debits_posted = 70</code>. A pending transfer causing <code>debits_pending = 50</code> fails immediately. It does not wait to reach <code>posted</code> to fail.</p></blockquote>
+<p>So the second step of a two-phase transfer cannot violate the invariant, whether it posts or voids.</p>
+<h3 id="example-wallet-that-cant-overdraft">Example: wallet that can't overdraft</h3>
+<table><thead><tr><th style="text-align:left">Account</th><th style="text-align:left">Flags</th><th style="text-align:right">credits_posted</th><th style="text-align:right">debits_posted</th><th style="text-align:right">debits_pending</th></tr></thead><tbody><tr><td style="text-align:left"><code>wallet</code></td><td style="text-align:left"><code>debits_must_not_exceed_credits</code></td><td style="text-align:right">100</td><td style="text-align:right">70</td><td style="text-align:right">0</td></tr></tbody></table>
+<table><thead><tr><th style="text-align:left">Request</th><th style="text-align:left">Outcome</th></tr></thead><tbody><tr><td style="text-align:left">debit <code>wallet</code> 30</td><td style="text-align:left"><code>created</code>. 70+30 = 100 &lt;= 100.</td></tr><tr><td style="text-align:left">debit <code>wallet</code> 31</td><td style="text-align:left"><code>exceeds_credits</code>.</td></tr><tr><td style="text-align:left">pending debit <code>wallet</code> 20, then a plain debit of 20</td><td style="text-align:left">The first is <code>created</code>. The second is <code>exceeds_credits</code> (70+20+20 &gt; 100).</td></tr></tbody></table>
+<h3 id="upper-and-lower-bounds">Upper and lower bounds</h3>
+<p>TB only supports a floor directly. An upper bound is built from five linked transfers (<code>recipes/balance-bounds.md</code>): the real transfer, a control account set to the limit, a pending balancing transfer that fails if the destination exceeds the limit, a void of that pending transfer, and a reset of the control account. This is useful as a demonstration of how far the two flags plus pending and balancing transfers go.</p>
+<hr>
+<h2 id="6-transfer-lifecycle">6. Transfer lifecycle</h2>
+<pre><code>                     +--------&gt; post (full or partial) --&gt; posted
+ pending (reserve) --+--------&gt; void                   --&gt; voided
+                     +--------&gt; timeout elapses        --&gt; expired</code></pre>
+<p>A plain transfer (no <code>pending</code> flag) is one step: it goes straight to the posted counters.</p>
+<h3 id="state-changes-per-operation">State changes per operation</h3>
+<p>Let <code>a</code> be the actual amount and <code>p</code> the pending transfer's amount.</p>
+<table><thead><tr><th style="text-align:left">Operation</th><th style="text-align:left">Debit account</th><th style="text-align:left">Credit account</th></tr></thead><tbody><tr><td style="text-align:left">plain</td><td style="text-align:left"><code>debits_posted += a</code></td><td style="text-align:left"><code>credits_posted += a</code></td></tr><tr><td style="text-align:left">pending</td><td style="text-align:left"><code>debits_pending += a</code></td><td style="text-align:left"><code>credits_pending += a</code></td></tr><tr><td style="text-align:left">post</td><td style="text-align:left"><code>debits_pending -= p</code>, <code>debits_posted += a</code></td><td style="text-align:left"><code>credits_pending -= p</code>, <code>credits_posted += a</code></td></tr><tr><td style="text-align:left">void</td><td style="text-align:left"><code>debits_pending -= p</code></td><td style="text-align:left"><code>credits_pending -= p</code></td></tr><tr><td style="text-align:left">expire</td><td style="text-align:left"><code>debits_pending -= p</code></td><td style="text-align:left"><code>credits_pending -= p</code></td></tr></tbody></table>
+<p>(<code>state_machine.zig:3908-3921</code>, <code>4235-4258</code>, <code>5289-5292</code>)</p>
+<h3 id="post-rules-state_machinezig4099-4112">Post rules (<code>state_machine.zig:4099-4112</code>)</h3>
+<ul>
+<li><code>amount == maxInt(u128)</code> means post the full pending amount.</li>
+<li><code>amount &gt; p.amount</code> fails with <code>exceeds_pending_transfer_amount</code>.</li>
+<li><code>amount &lt; p.amount</code> is a partial post: only <code>amount</code> moves to posted and the rest of the reservation is released.</li>
+<li>A zero amount is allowed, and posts nothing while releasing everything.</li>
+</ul>
+<h3 id="void-rules">Void rules</h3>
+<ul>
+<li><code>amount == 0</code> means the full pending amount.</li>
+<li>Any other amount must equal <code>p.amount</code>, otherwise <code>pending_transfer_has_different_amount</code>.</li>
+</ul>
+<h3 id="what-a-postvoid-transfer-must-match">What a post/void transfer must match</h3>
+<p>Fields <code>debit_account_id</code>, <code>credit_account_id</code>, <code>ledger</code>, <code>code</code> may be zero (inherited from the pending transfer) or must match (lines 4084-4095). <code>user_data_*</code> fields may differ, and are inherited when zero (lines 4192-4194).</p>
+<h3 id="resolve-once">Resolve once</h3>
+<p>The pending record's status decides (lines 4116-4127):</p>
+<table><thead><tr><th style="text-align:left">Status</th><th style="text-align:left">Result</th></tr></thead><tbody><tr><td style="text-align:left"><code>pending</code></td><td style="text-align:left">continue</td></tr><tr><td style="text-align:left"><code>posted</code></td><td style="text-align:left"><code>pending_transfer_already_posted</code></td></tr><tr><td style="text-align:left"><code>voided</code></td><td style="text-align:left"><code>pending_transfer_already_voided</code></td></tr><tr><td style="text-align:left"><code>expired</code></td><td style="text-align:left"><code>pending_transfer_expired</code></td></tr></tbody></table>
+<p>Also, if <code>p.timestamp + timeout_ns &lt;= now</code> the transfer is treated as expired even if the expiry sweep hasn't run yet (line 4132).</p>
+<h3 id="expiry">Expiry</h3>
+<p>A background step finds pending transfers whose <code>expires_at &lt;= now</code>, releases the reservation (same as void), marks them <code>expired</code>, and writes a history row with <code>amount_requested = 0</code> (lines 5271-5351). Timeouts are relative seconds, and the cluster's own clock decides expiry.</p>
+<h3 id="example-partial-post">Example: partial post</h3>
+<table><thead><tr><th style="text-align:left">Step</th><th style="text-align:right">A.debits_pending</th><th style="text-align:right">A.debits_posted</th><th style="text-align:right">B.credits_pending</th><th style="text-align:right">B.credits_posted</th></tr></thead><tbody><tr><td style="text-align:left">pending 123</td><td style="text-align:right">123</td><td style="text-align:right">0</td><td style="text-align:right">123</td><td style="text-align:right">0</td></tr><tr><td style="text-align:left">post amount 100</td><td style="text-align:right">0</td><td style="text-align:right">100</td><td style="text-align:right">0</td><td style="text-align:right">100</td></tr></tbody></table>
+<p>The 23 left over is released automatically.</p>
+<hr>
+<h2 id="7-balancing-transfers-and-closing-accounts">7. Balancing transfers and closing accounts</h2>
+<h3 id="balancing-transfers">Balancing transfers</h3>
+<p><code>balancing_debit</code> and <code>balancing_credit</code> mean "move as much as possible up to <code>amount</code>" (<code>state_machine.zig:3824-3837</code>):</p>
+<pre><code class="language-zig">if (balancing_debit) {
+    dr_balance = dr.debits_posted + dr.debits_pending;
+    amount = min(amount, dr.credits_posted -| dr_balance);   // saturating subtract
+}
+if (balancing_credit) {
+    cr_balance = cr.credits_posted + cr.credits_pending;
+    amount = min(amount, cr.debits_posted -| cr_balance);
+}</code></pre>
+<p>The stored transfer amount is the clamped amount, not the requested amount. The requested amount is kept in the history row as <code>amount_requested</code>. After clamping, the normal limit checks still apply.</p>
+<p>Use case: "sweep this account to zero" without reading the balance first. Use <code>amount = AMOUNT_MAX</code>.</p>
+<h3 id="closing-accounts">Closing accounts</h3>
+<p>(<code>recipes/close-account.md</code>)</p>
+<ol>
+<li>A balancing transfer with <code>AMOUNT_MAX</code> zeroes the account into a control account.</li>
+<li>A <em>closing</em> transfer (<code>closing_debit</code> or <code>closing_credit</code>) sets <code>flags.closed</code>. It must be pending (<code>closing_transfer_must_be_pending</code>, line 3736), so it can be reversed.</li>
+<li>A closed account rejects further transfers (<code>debit_account_already_closed</code>, line 3820).</li>
+<li>The only movement allowed on a closed account is voiding a pending transfer (lines 4177-4183).</li>
+<li>Voiding the closing transfer reopens the account (lines 4247-4258). The expiry of a closing transfer reopens it too (lines 5294-5301).</li>
+</ol>
+<p>Example for account <code>A</code> with <code>debits_posted=10</code>, <code>credits_posted=20</code>, control account <code>C</code>:</p>
+<table><thead><tr><th style="text-align:left">id</th><th style="text-align:left">Debit</th><th style="text-align:left">Credit</th><th style="text-align:right">Amount</th><th style="text-align:left">Flags</th><th style="text-align:right">Recorded amount</th></tr></thead><tbody><tr><td style="text-align:left">T1</td><td style="text-align:left"><code>A</code></td><td style="text-align:left"><code>C</code></td><td style="text-align:right">MAX</td><td style="text-align:left"><code>balancing_debit</code>, <code>linked</code></td><td style="text-align:right">10</td></tr><tr><td style="text-align:left">T2</td><td style="text-align:left"><code>A</code></td><td style="text-align:left"><code>C</code></td><td style="text-align:right">0</td><td style="text-align:left"><code>closing_debit</code>, <code>pending</code></td><td style="text-align:right">0</td></tr></tbody></table>
+<p>Afterwards <code>A</code> has <code>debits_posted=20</code>, <code>credits_posted=20</code> and <code>closed</code>. To reopen:</p>
+<table><thead><tr><th style="text-align:left">id</th><th style="text-align:left">Debit</th><th style="text-align:left">Credit</th><th style="text-align:right">Amount</th><th style="text-align:left">pending_id</th><th style="text-align:left">Flags</th></tr></thead><tbody><tr><td style="text-align:left">T5</td><td style="text-align:left"><code>A</code></td><td style="text-align:left"><code>C</code></td><td style="text-align:right">0</td><td style="text-align:left">T2</td><td style="text-align:left"><code>void_pending_transfer</code></td></tr></tbody></table>
+<hr>
+<h2 id="8-atomic-chains-linked">8. Atomic chains (<code>linked</code>)</h2>
+<p>(<code>state_machine.zig:2976-3187</code>)</p>
+<ul>
+<li><code>linked</code> on event <em>i</em> means "event <em>i</em> and event <em>i+1</em> succeed or fail together". A chain ends at the first event without <code>linked</code>.</li>
+<li>The last event in a batch must not be <code>linked</code> (<code>linked_event_chain_open</code>).</li>
+<li>When a chain starts, the engine opens a scope. If any event fails, the scope is discarded. If the chain finishes cleanly it is persisted.</li>
+<li>Earlier events in the failed chain are reported as <code>linked_event_failed</code>. The event that actually failed keeps its own specific code. Later events in the chain also get <code>linked_event_failed</code>.</li>
+<li>Within a chain, each event sees the effects of the earlier ones.</li>
+<li>Every event gets its own result in the response.</li>
+</ul>
+<h3 id="example">Example</h3>
+<table><thead><tr><th style="text-align:right">#</th><th style="text-align:left">Transfer</th><th style="text-align:left">linked</th><th style="text-align:left">Result</th></tr></thead><tbody><tr><td style="text-align:right">1</td><td style="text-align:left">A to B, 10</td><td style="text-align:left">true</td><td style="text-align:left"><code>linked_event_failed</code> (rolled back)</td></tr><tr><td style="text-align:right">2</td><td style="text-align:left">B to C, 5</td><td style="text-align:left">true</td><td style="text-align:left"><code>exceeds_credits</code> (the real failure)</td></tr><tr><td style="text-align:right">3</td><td style="text-align:left">C to D, 5</td><td style="text-align:left">false</td><td style="text-align:left"><code>linked_event_failed</code></td></tr><tr><td style="text-align:right">4</td><td style="text-align:left">E to F, 7</td><td style="text-align:left">false</td><td style="text-align:left"><code>created</code> (a separate chain, unaffected)</td></tr></tbody></table>
+<hr>
+<h2 id="9-idempotency-and-the-validation-order">9. Idempotency and the validation order</h2>
+<h3 id="idempotency">Idempotency</h3>
+<ul>
+<li>The client generates <code>id</code> and persists it before sending (<code>docs/coding/reliable-transaction-submission.md</code>).</li>
+<li>Retrying with the same <code>id</code> and identical fields returns <code>exists</code>.</li>
+<li>If any field differs, the result names the first differing field, in this order for transfers: flags, pending_id, timeout, debit_account_id, credit_account_id, amount, user_data_128/64/32, ledger, code (<code>state_machine.zig:3971-4034</code>). <code>flags</code> is compared first because it changes how the remaining comparisons work.</li>
+<li>Special case: for balancing transfers, a resubmitted <code>amount</code> must be &gt;= the stored amount, not equal. The actual amount depends on the balance at original execution time.</li>
+<li><strong>Burned ids:</strong> if a transfer fails with a <em>transient</em> code, its <code>id</code> is recorded as "orphaned" and is rejected afterwards with <code>id_already_failed</code> (lines 3189-3226, 3710). Transient codes (<code>tigerbeetle.zig:322-333</code>): <code>debit_account_not_found</code>, <code>credit_account_not_found</code>, <code>pending_transfer_not_found</code>, <code>exceeds_credits</code>, <code>exceeds_debits</code>, <code>debit_account_already_closed</code>, <code>credit_account_already_closed</code>. The reason: the outcome depends on system state, so replaying the same <code>id</code> could flip from "failed" to "succeeded" and make the caller's view ambiguous. A retry after a transient failure must use a new <code>id</code>. Non-transient (deterministic) failures can be retried with the same <code>id</code> and always give the same answer.</li>
+<li>Account creation has no burned ids, because its errors are all deterministic.</li>
+</ul>
+<h3 id="validation-order-for-a-plain-transfer-state_machinezig3703-3887">Validation order for a plain transfer (<code>state_machine.zig:3703-3887</code>)</h3>
+<p>The order is part of the contract. Each check returns a named code.</p>
+<ol>
+<li>reserved flag bits set</li>
+<li><code>id</code> is zero or max</li>
+<li><strong>existing id</strong> -&gt; idempotency result (<code>exists*</code>) or <code>id_already_failed</code></li>
+<li>post/void flags -&gt; separate path (Part 6)</li>
+<li>debit/credit account id zero or max; same account for both</li>
+<li><code>pending_id</code> must be zero; <code>timeout</code> and closing flags only valid with <code>pending</code></li>
+<li><code>ledger</code> and <code>code</code> non-zero</li>
+<li>accounts exist</li>
+<li>accounts share a ledger; transfer ledger matches</li>
+<li>(imported-timestamp checks, if used)</li>
+<li>either account <code>closed</code></li>
+<li>compute the actual amount (balancing clamp)</li>
+<li>overflow checks (pending, posted, pending+posted, timeout)</li>
+<li>balance limits: <code>exceeds_credits</code>, <code>exceeds_debits</code></li>
+<li>write: transfer row, counter updates, pending record, history row</li>
+</ol>
+<p>Everything before step 15 is read-only. After step 14 the transfer cannot fail (<code>defer assert(...)</code> at line 3890).</p>
+<hr>
+<h2 id="10-history-time-and-invariants">10. History, time and invariants</h2>
+<h3 id="history-account_event-line-4379">History (<code>account_event</code>, line 4379)</h3>
+<p>For every successful event TB inserts one row with:</p>
+<ul>
+<li>both accounts' ids and timestamps</li>
+<li>both accounts' <strong>four counters after the change</strong>, and their flags</li>
+<li><code>amount_requested</code> and <code>amount</code> (actual)</li>
+<li>transfer flags, pending id, pending status, pending flags</li>
+<li>ledger</li>
+</ul>
+<p>It is written unconditionally (for CDC). The account <code>history</code> flag only controls whether the row is indexed per account for balance-over-time queries (<code>get_account_balances</code>).</p>
+<p>This gives point-in-time balances without replaying every transfer.</p>
+<h3 id="time">Time</h3>
+<ul>
+<li>A single leader assigns a unique, strictly increasing timestamp to every event (<code>timestamp_event = timestamp - events.len + index + 1</code>, line 3005). It also timestamps expiries.</li>
+<li>A transfer's timestamp must be later than both accounts' timestamps (asserted at lines 3817-3818).</li>
+<li>Execution is serial (strict serializability), so there are no concurrent writers to reason about.</li>
+<li>Business time (when it happened in the real world) goes in <code>user_data_64</code> (bitemporality), not in the system timestamp.</li>
+</ul>
+<h3 id="invariants-the-tests-check-auditor">Invariants the tests check (auditor)</h3>
+<p>After every operation the auditor asserts, for the touched accounts:</p>
+<pre><code>!dr.debits_exceed_credits(0)
+!dr.credits_exceed_debits(0)
+!cr.debits_exceed_credits(0)
+!cr.credits_exceed_debits(0)</code></pre>
+<p>(<code>auditor.zig:480-483</code>, <code>722-725</code>, <code>761-764</code>.) Pending transfers are tracked independently, and expiries are modelled and compared against the real result.</p>
+<hr>
+<h2 id="11-postgres-mapping-each-principle">11. Postgres: mapping each principle</h2>
+<p>TB gets most of its guarantees from serial execution. Postgres is concurrent, so every principle needs an explicit mechanism.</p>
+<table><thead><tr><th style="text-align:left">TB principle</th><th style="text-align:left">Postgres mechanism</th></tr></thead><tbody><tr><td style="text-align:left">Serial execution, strict serializability</td><td style="text-align:left">Lock both account rows with <code>SELECT ... FOR UPDATE</code> in a fixed order. Run the read-check-write inside one transaction.</td></tr><tr><td style="text-align:left">Counters on the account</td><td style="text-align:left">Keep the four counters on <code>accounts</code> and update them in the same transaction as the transfer insert.</td></tr><tr><td style="text-align:left">Balance flags enforced with the write</td><td style="text-align:left">Explicit pre-check in the function (named error code) plus a <code>CHECK</code> constraint as a backstop.</td></tr><tr><td style="text-align:left">Immutable transfers</td><td style="text-align:left">Trigger that raises on <code>UPDATE</code>/<code>DELETE</code>. Revoke those privileges from the app role.</td></tr><tr><td style="text-align:left">Account never deleted</td><td style="text-align:left">Same trigger on <code>accounts</code> for <code>DELETE</code>. Restrict <code>UPDATE</code> to the counter and <code>closed</code> columns.</td></tr><tr><td style="text-align:left"><code>id</code> as idempotency key</td><td style="text-align:left">Primary key plus compare-all-fields on conflict.</td></tr><tr><td style="text-align:left">Burned ids</td><td style="text-align:left">A <code>failed_transfer_ids</code> table, written so it survives rollback of the chain.</td></tr><tr><td style="text-align:left">Linked chains</td><td style="text-align:left">One transaction per chain, with a sub-transaction that rolls back the chain.</td></tr><tr><td style="text-align:left">Pending, post, void, expire</td><td style="text-align:left">A <code>transfer_pending</code> status row, locked on resolve, plus a sweeper.</td></tr><tr><td style="text-align:left">Ordered, named errors</td><td style="text-align:left">The function returns a status code and does not raise.</td></tr><tr><td style="text-align:left">History row</td><td style="text-align:left">Append-only <code>account_events</code>, in the same transaction.</td></tr><tr><td style="text-align:left">Same-ledger rule</td><td style="text-align:left">Composite FK and a check in the function.</td></tr><tr><td style="text-align:left">u128</td><td style="text-align:left"><code>numeric(39,0)</code> with non-negative checks, or <code>bigint</code> if your amounts fit.</td></tr><tr><td style="text-align:left">Auditor</td><td style="text-align:left">A reconciliation job (Part 16) run in tests and in production.</td></tr></tbody></table>
+<p>Design rule: <strong>the function returns a status instead of raising an error.</strong> A raise rolls back the whole transaction, including the <code>failed_transfer_ids</code> insert, so burned ids wouldn't stick.</p>
+<hr>
+<h2 id="12-postgres-schema-sketch">12. Postgres: schema sketch</h2>
+<p>Untested sketch. Names are suggestions.</p>
+<pre><code class="language-sql">CREATE TYPE pending_status AS ENUM (&#x27;pending&#x27;, &#x27;posted&#x27;, &#x27;voided&#x27;, &#x27;expired&#x27;);
+
+CREATE TABLE accounts (
+  id            uuid PRIMARY KEY CHECK (id &lt;&gt; &#x27;00000000-0000-0000-0000-000000000000&#x27;),
+  ledger        integer  NOT NULL CHECK (ledger &gt; 0),
+  code          smallint NOT NULL CHECK (code &gt; 0),
+
+  debits_pending  numeric(39,0) NOT NULL DEFAULT 0 CHECK (debits_pending  &gt;= 0),
+  debits_posted   numeric(39,0) NOT NULL DEFAULT 0 CHECK (debits_posted   &gt;= 0),
+  credits_pending numeric(39,0) NOT NULL DEFAULT 0 CHECK (credits_pending &gt;= 0),
+  credits_posted  numeric(39,0) NOT NULL DEFAULT 0 CHECK (credits_posted  &gt;= 0),
+
+  debits_must_not_exceed_credits boolean NOT NULL DEFAULT false,
+  credits_must_not_exceed_debits boolean NOT NULL DEFAULT false,
+  history   boolean NOT NULL DEFAULT false,
+  closed    boolean NOT NULL DEFAULT false,
+
+  user_data_128 uuid, user_data_64 bigint, user_data_32 integer,
+  created_seq   bigint NOT NULL DEFAULT nextval(&#x27;ledger_seq&#x27;),
+
+  CONSTRAINT flags_exclusive
+    CHECK (NOT (debits_must_not_exceed_credits AND credits_must_not_exceed_debits)),
+  -- Backstop for TB&#x27;s rule (tigerbeetle.zig:34,39), applied to the post-state:
+  CONSTRAINT dr_limit
+    CHECK (NOT debits_must_not_exceed_credits
+           OR debits_pending + debits_posted &lt;= credits_posted),
+  CONSTRAINT cr_limit
+    CHECK (NOT credits_must_not_exceed_debits
+           OR credits_pending + credits_posted &lt;= debits_posted),
+  UNIQUE (id, ledger)                       -- target for composite FKs
+);
+
+CREATE TABLE transfers (
+  id               uuid PRIMARY KEY CHECK (id &lt;&gt; &#x27;00000000-0000-0000-0000-000000000000&#x27;),
+  debit_account_id  uuid NOT NULL,
+  credit_account_id uuid NOT NULL,
+  amount           numeric(39,0) NOT NULL CHECK (amount &gt;= 0),
+  pending_id       uuid REFERENCES transfers(id),
+  timeout_seconds  integer NOT NULL DEFAULT 0 CHECK (timeout_seconds &gt;= 0),
+  ledger           integer NOT NULL CHECK (ledger &gt; 0),
+  code             smallint NOT NULL CHECK (code &gt; 0),
+  -- flags
+  pending boolean NOT NULL DEFAULT false,
+  post_pending boolean NOT NULL DEFAULT false,
+  void_pending boolean NOT NULL DEFAULT false,
+  balancing_debit boolean NOT NULL DEFAULT false,
+  balancing_credit boolean NOT NULL DEFAULT false,
+  closing_debit boolean NOT NULL DEFAULT false,
+  closing_credit boolean NOT NULL DEFAULT false,
+  user_data_128 uuid, user_data_64 bigint, user_data_32 integer,
+  seq              bigint NOT NULL DEFAULT nextval(&#x27;ledger_seq&#x27;),
+  created_at       timestamptz NOT NULL DEFAULT clock_timestamp(),
+
+  CHECK (debit_account_id &lt;&gt; credit_account_id),
+  -- Same-ledger rule enforced by the schema, not just the function:
+  FOREIGN KEY (debit_account_id,  ledger) REFERENCES accounts (id, ledger),
+  FOREIGN KEY (credit_account_id, ledger) REFERENCES accounts (id, ledger),
+  CHECK (timeout_seconds = 0 OR pending),
+  CHECK ((closing_debit OR closing_credit) &lt;= pending),
+  CHECK (NOT (post_pending AND void_pending))
+);
+CREATE INDEX ON transfers (debit_account_id, seq);
+CREATE INDEX ON transfers (credit_account_id, seq);
+
+-- Mutable side-state, like TB&#x27;s TransferPending. One row per pending transfer.
+CREATE TABLE transfer_pending (
+  transfer_id uuid PRIMARY KEY REFERENCES transfers(id),
+  status      pending_status NOT NULL DEFAULT &#x27;pending&#x27;,
+  expires_at  timestamptz               -- NULL when there is no timeout
+);
+CREATE INDEX ON transfer_pending (expires_at) WHERE status = &#x27;pending&#x27; AND expires_at IS NOT NULL;
+
+-- Burned ids (TB: insert_orphaned_primary_key, state_machine.zig:3222)
+CREATE TABLE failed_transfer_ids (id uuid PRIMARY KEY, status text NOT NULL);
+
+-- Append-only balance history (TB: account_event, state_machine.zig:4379)
+CREATE TABLE account_events (
+  seq bigint PRIMARY KEY,                -- = transfers.seq, or a fresh seq for expiries
+  transfer_id uuid NOT NULL REFERENCES transfers(id),
+  account_id  uuid NOT NULL REFERENCES accounts(id),
+  side        char(1) NOT NULL CHECK (side IN (&#x27;D&#x27;,&#x27;C&#x27;)),
+  debits_pending numeric(39,0) NOT NULL, debits_posted numeric(39,0) NOT NULL,
+  credits_pending numeric(39,0) NOT NULL, credits_posted numeric(39,0) NOT NULL,
+  amount_requested numeric(39,0) NOT NULL, amount numeric(39,0) NOT NULL,
+  pending_status pending_status, ledger integer NOT NULL
+);</code></pre>
+<p>(<code>account_events</code> here has one row per account per event instead of TB's one wide row. That is easier to index and query per account. <code>PRIMARY KEY (seq)</code> would then need to become <code>PRIMARY KEY (seq, account_id)</code>. Adjust when you build it.)</p>
+<p>Immutability:</p>
+<pre><code class="language-sql">CREATE FUNCTION forbid_mutation() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN RAISE EXCEPTION &#x27;% on % is not allowed&#x27;, TG_OP, TG_TABLE_NAME; END $$;
+
+CREATE TRIGGER transfers_immutable BEFORE UPDATE OR DELETE ON transfers
+  FOR EACH ROW EXECUTE FUNCTION forbid_mutation();
+CREATE TRIGGER account_events_immutable BEFORE UPDATE OR DELETE ON account_events
+  FOR EACH ROW EXECUTE FUNCTION forbid_mutation();
+CREATE TRIGGER accounts_no_delete BEFORE DELETE ON accounts
+  FOR EACH ROW EXECUTE FUNCTION forbid_mutation();
+
+-- Also: the app role gets INSERT/SELECT on transfers, never UPDATE/DELETE.
+-- Only the ledger functions (SECURITY DEFINER) may UPDATE accounts / transfer_pending.</code></pre>
+<p>A trigger can be bypassed by a superuser or table owner. Privileges and the trigger are two layers, and TB's append-only guarantee is stronger than either.</p>
+<hr>
+<h2 id="13-postgres-create_transfer-sketch">13. Postgres: <code>create_transfer</code> sketch</h2>
+<p>This follows the validation order from Part 9. It handles plain, pending and balancing transfers. It returns a status text. The function does not raise on business failures.</p>
+<pre><code class="language-sql">CREATE FUNCTION create_transfer(t transfers) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE
+  e transfers; dr accounts; cr accounts;
+  amt numeric(39,0); u128_max constant numeric := 340282366920938463463374607431768211455;
+BEGIN
+  -- 1. id checks are in the table CHECKs for storage, but return codes here
+  IF t.id = &#x27;00000000-0000-0000-0000-000000000000&#x27; THEN RETURN &#x27;id_must_not_be_zero&#x27;; END IF;
+
+  -- 2. idempotency: existing id, or burned id
+  SELECT * INTO e FROM transfers WHERE id = t.id;
+  IF FOUND THEN RETURN transfer_exists_status(t, e); END IF;     -- compare in TB&#x27;s order
+  IF EXISTS (SELECT 1 FROM failed_transfer_ids WHERE id = t.id) THEN
+    RETURN &#x27;id_already_failed&#x27;;
+  END IF;
+
+  IF t.post_pending OR t.void_pending THEN RETURN post_or_void(t); END IF;
+
+  IF t.debit_account_id = t.credit_account_id THEN RETURN &#x27;accounts_must_be_different&#x27;; END IF;
+  IF t.pending_id IS NOT NULL THEN RETURN &#x27;pending_id_must_be_zero&#x27;; END IF;
+  IF NOT t.pending AND (t.timeout_seconds &lt;&gt; 0) THEN RETURN &#x27;timeout_reserved_for_pending_transfer&#x27;; END IF;
+  IF NOT t.pending AND (t.closing_debit OR t.closing_credit) THEN
+    RETURN &#x27;closing_transfer_must_be_pending&#x27;; END IF;
+
+  -- Lock BOTH accounts in id order, always. This is what makes it deadlock-free.
+  PERFORM 1 FROM accounts
+   WHERE id IN (t.debit_account_id, t.credit_account_id)
+   ORDER BY id FOR UPDATE;
+  SELECT * INTO dr FROM accounts WHERE id = t.debit_account_id;
+  IF NOT FOUND THEN RETURN burn(t.id, &#x27;debit_account_not_found&#x27;); END IF;
+  SELECT * INTO cr FROM accounts WHERE id = t.credit_account_id;
+  IF NOT FOUND THEN RETURN burn(t.id, &#x27;credit_account_not_found&#x27;); END IF;
+
+  IF dr.ledger &lt;&gt; cr.ledger THEN RETURN &#x27;accounts_must_have_the_same_ledger&#x27;; END IF;
+  IF t.ledger  &lt;&gt; dr.ledger THEN RETURN &#x27;transfer_must_have_the_same_ledger_as_accounts&#x27;; END IF;
+  IF dr.closed THEN RETURN burn(t.id, &#x27;debit_account_already_closed&#x27;); END IF;
+  IF cr.closed THEN RETURN burn(t.id, &#x27;credit_account_already_closed&#x27;); END IF;
+
+  -- Balancing: clamp (saturating subtract), TB state_machine.zig:3824-3836
+  amt := t.amount;
+  IF t.balancing_debit THEN
+    amt := LEAST(amt, GREATEST(dr.credits_posted - (dr.debits_posted + dr.debits_pending), 0));
+  END IF;
+  IF t.balancing_credit THEN
+    amt := LEAST(amt, GREATEST(cr.debits_posted - (cr.credits_posted + cr.credits_pending), 0));
+  END IF;
+
+  -- Overflow checks (only needed if you chose numeric &gt; u128; keep for parity)
+  IF dr.debits_posted + amt &gt; u128_max THEN RETURN &#x27;overflows_debits_posted&#x27;; END IF;
+  IF cr.credits_posted + amt &gt; u128_max THEN RETURN &#x27;overflows_credits_posted&#x27;; END IF;
+
+  -- Balance limits, including pending (TB tigerbeetle.zig:34,39)
+  IF dr.debits_must_not_exceed_credits
+     AND dr.debits_pending + dr.debits_posted + amt &gt; dr.credits_posted THEN
+    RETURN burn(t.id, &#x27;exceeds_credits&#x27;);
+  END IF;
+  IF cr.credits_must_not_exceed_debits
+     AND cr.credits_pending + cr.credits_posted + amt &gt; cr.debits_posted THEN
+    RETURN burn(t.id, &#x27;exceeds_debits&#x27;);
+  END IF;
+
+  -- ---- After this point the transfer must succeed ----
+  INSERT INTO transfers (id, debit_account_id, credit_account_id, amount, timeout_seconds,
+                         ledger, code, pending, balancing_debit, balancing_credit,
+                         closing_debit, closing_credit, user_data_128, user_data_64, user_data_32)
+  VALUES (t.id, t.debit_account_id, t.credit_account_id, amt, t.timeout_seconds,
+          t.ledger, t.code, t.pending, t.balancing_debit, t.balancing_credit,
+          t.closing_debit, t.closing_credit, t.user_data_128, t.user_data_64, t.user_data_32)
+  RETURNING * INTO e;
+
+  IF t.pending THEN
+    UPDATE accounts SET debits_pending  = debits_pending  + amt,
+                        closed = closed OR t.closing_debit  WHERE id = dr.id;
+    UPDATE accounts SET credits_pending = credits_pending + amt,
+                        closed = closed OR t.closing_credit WHERE id = cr.id;
+    INSERT INTO transfer_pending (transfer_id, status, expires_at)
+    VALUES (t.id, &#x27;pending&#x27;,
+            CASE WHEN t.timeout_seconds &gt; 0
+                 THEN e.created_at + make_interval(secs =&gt; t.timeout_seconds) END);
+  ELSE
+    UPDATE accounts SET debits_posted  = debits_posted  + amt WHERE id = dr.id;
+    UPDATE accounts SET credits_posted = credits_posted + amt WHERE id = cr.id;
+  END IF;
+
+  PERFORM write_account_events(e, dr.id, cr.id, t.amount, amt, NULL);
+  RETURN &#x27;created&#x27;;
+END $$;
+
+CREATE FUNCTION burn(p_id uuid, p_status text) RETURNS text LANGUAGE sql AS $$
+  INSERT INTO failed_transfer_ids VALUES (p_id, p_status) ON CONFLICT DO NOTHING;
+  SELECT p_status;
+$$;</code></pre>
+<p>Notes:</p>
+<ul>
+<li><code>burn()</code> is only called for the transient codes from TB's list. Deterministic failures are not recorded, because retrying them with the same <code>id</code> gives the same answer.</li>
+<li>Because the function <em>returns</em> the status, the <code>failed_transfer_ids</code> row commits with the caller's transaction. Don't <code>RAISE</code> after calling it.</li>
+<li>The <code>CHECK</code> constraints on <code>accounts</code> are the backstop. If your function has a bug, the <code>UPDATE</code> fails and the whole transaction rolls back instead of silently overdrafting.</li>
+<li><code>transfer_exists_status(t, e)</code> should compare the fields in TB's order and return <code>exists_with_different_&lt;field&gt;</code> or <code>exists</code>. For balancing transfers use <code>t.amount &lt; e.amount</code> as the mismatch test (TB: line 4011).</li>
+</ul>
+<h3 id="example-calls">Example calls</h3>
+<pre><code class="language-sql">INSERT INTO accounts (id, ledger, code, debits_must_not_exceed_credits) VALUES (:wallet, 1, 100, true);
+INSERT INTO accounts (id, ledger, code)                                 VALUES (:funding, 1, 200);
+
+-- fund the wallet: funding -&gt; wallet 100
+SELECT create_transfer(ROW(:t1, :funding, :wallet, 100, ...)::transfers);   -- &#x27;created&#x27;
+SELECT create_transfer(ROW(:t1, :funding, :wallet, 100, ...)::transfers);   -- &#x27;exists&#x27;  (retry)
+SELECT create_transfer(ROW(:t1, :funding, :wallet, 999, ...)::transfers);   -- &#x27;exists_with_different_amount&#x27;
+
+-- spend 130 from the wallet
+SELECT create_transfer(ROW(:t2, :wallet, :merchant, 130, ...)::transfers);  -- &#x27;exceeds_credits&#x27; (id :t2 now burned)
+SELECT create_transfer(ROW(:t2, :wallet, :merchant,  50, ...)::transfers);  -- &#x27;id_already_failed&#x27;
+SELECT create_transfer(ROW(:t3, :wallet, :merchant,  50, ...)::transfers);  -- &#x27;created&#x27; (new id)</code></pre>
+<hr>
+<h2 id="14-postgres-postvoid-expiry-chains">14. Postgres: post/void, expiry, chains</h2>
+<h3 id="post-void-follow-tb-lines-4036-4294">Post / void (follow TB lines 4036-4294)</h3>
+<p>Steps in order:</p>
+<ol>
+<li>Flag exclusivity (post+void, pending, balancing, closing together are errors).</li>
+<li><code>pending_id</code> not null, not equal to <code>id</code>, <code>timeout = 0</code>.</li>
+<li>Load the pending transfer <code>p</code>. Return <code>pending_transfer_not_found</code> (transient, burn) if missing. Return <code>pending_transfer_not_pending</code> if it lacks the <code>pending</code> flag.</li>
+<li>Lock both accounts in id order, then lock the <code>transfer_pending</code> row <code>FOR UPDATE</code>. Check in this order: matching account ids, ledger and code (if provided), amount rules, then status (<code>already_posted</code>, <code>already_voided</code>, <code>expired</code>).</li>
+<li>Expired if <code>expires_at &lt;= now()</code>, even if the sweeper hasn't flipped the status.</li>
+<li>Closed accounts reject a post but still allow a void.</li>
+<li>Insert the new transfer, inheriting accounts, ledger, code and (when zero) user data from <code>p</code>.</li>
+<li>Update counters (table in Part 6). If a void of a closing transfer, clear <code>closed</code>.</li>
+<li><code>UPDATE transfer_pending SET status = &#x27;posted&#x27;|&#x27;voided&#x27;</code>.</li>
+<li>Write the history rows.</li>
+</ol>
+<p>The status flip in step 9 must happen in the same transaction as step 8. The <code>FOR UPDATE</code> on the <code>transfer_pending</code> row in step 4 is what stops two concurrent resolves from both succeeding.</p>
+<h3 id="expiry-sweeper">Expiry sweeper</h3>
+<pre><code class="language-sql">-- Run periodically, e.g. every second, in its own transaction
+WITH due AS (
+  SELECT transfer_id FROM transfer_pending
+   WHERE status = &#x27;pending&#x27; AND expires_at &lt;= now()
+   ORDER BY expires_at
+   LIMIT 500
+   FOR UPDATE SKIP LOCKED
+)
+SELECT expire_pending(transfer_id) FROM due;</code></pre>
+<p><code>expire_pending</code> does the same as a void (release <code>*_pending</code>, reopen accounts closed by the pending transfer), sets the status to <code>expired</code>, and writes a history row with <code>amount_requested = 0</code> (TB: lines 5342-5351). It must lock the accounts in id order like everything else.</p>
+<h3 id="chains">Chains</h3>
+<p>TB discards the scope on failure. In Postgres use a sub-transaction (an <code>EXCEPTION</code> block):</p>
+<pre><code class="language-sql">CREATE FUNCTION create_chain(ts transfers[]) RETURNS text[]
+LANGUAGE plpgsql AS $$
+DECLARE results text[] := &#x27;{}&#x27;; r text; i int;
+BEGIN
+  BEGIN                                           -- opens a savepoint
+    FOR i IN 1 .. array_length(ts, 1) LOOP
+      r := create_transfer(ts[i]);
+      results := results || r;
+      IF r &lt;&gt; &#x27;created&#x27; THEN
+        RAISE EXCEPTION USING ERRCODE = &#x27;P0001&#x27;, MESSAGE = &#x27;chain_failed&#x27;, DETAIL = r;
+      END IF;
+    END LOOP;
+  EXCEPTION WHEN SQLSTATE &#x27;P0001&#x27; THEN
+    -- everything above is rolled back, including burned ids written inside the block.
+    -- Rebuild per-event results as TB does:
+    --   events before the failing one: &#x27;linked_event_failed&#x27;
+    --   the failing event:             its own code (and burn its id if transient)
+    --   events after it:               &#x27;linked_event_failed&#x27;
+    -- (omitted here for brevity)
+    NULL;
+  END;
+  RETURN results;
+END $$;</code></pre>
+<p>Important: because the block rolls back its inserts, the burn of the failing event's id must be redone <em>after</em> the block, just as TB calls <code>transient_error</code> after <code>scope_close(.discard)</code> (lines 3095 and 3146). Write that explicitly.</p>
+<p>Also decide whether a batch is one transaction or one transaction per chain. One per chain keeps lock hold times short.</p>
+<hr>
+<h2 id="15-postgres-concurrency-and-the-hot-account-problem">15. Postgres: concurrency and the hot-account problem</h2>
+<h3 id="what-tb-doesnt-have-to-think-about">What TB doesn't have to think about</h3>
+<p>Serial execution means no deadlocks, no lost updates and no lock waits. In Postgres:</p>
+<table><thead><tr><th style="text-align:left">Hazard</th><th style="text-align:left">Mitigation</th></tr></thead><tbody><tr><td style="text-align:left">Deadlock between <code>A to B</code> and <code>B to A</code></td><td style="text-align:left">Always lock account rows <code>ORDER BY id</code>.</td></tr><tr><td style="text-align:left">Lost update on counters</td><td style="text-align:left">Rows are locked <code>FOR UPDATE</code> before read. Never read-modify-write without the lock.</td></tr><tr><td style="text-align:left">Double resolve of a pending transfer</td><td style="text-align:left">Lock the <code>transfer_pending</code> row.</td></tr><tr><td style="text-align:left">Duplicate submission racing</td><td style="text-align:left"><code>id</code> primary key. Two concurrent inserts of the same <code>id</code>: one wins, the other waits then sees the existing row and returns <code>exists</code>. Handle <code>unique_violation</code> by re-reading.</td></tr><tr><td style="text-align:left">Snapshot anomalies</td><td style="text-align:left">Use <code>READ COMMITTED</code> with explicit row locks, or <code>SERIALIZABLE</code> and retry on <code>40001</code>. Do not use <code>REPEATABLE READ</code> with read-then-write on balances.</td></tr><tr><td style="text-align:left">Constraint violated by a bug</td><td style="text-align:left">Table <code>CHECK</code>s as a backstop.</td></tr></tbody></table>
+<h3 id="hot-accounts">Hot accounts</h3>
+<p>A single account (a fee account, a settlement account) touched by every transfer serializes all transfers through one row lock. TB doesn't care because it is single-threaded by design and optimized for exactly that. In Postgres this limits throughput to roughly one commit's latency per transfer per hot account.</p>
+<p>These are my suggestions, not from TB:</p>
+<ul>
+<li><strong>Shard the hot account</strong> into N sub-accounts with the same <code>ledger</code> and <code>code</code>, pick one at random per transfer, and sum them for reporting. This works for accounts without balance flags (fee income, settlement, control accounts). It does <em>not</em> work for accounts that enforce <code>must_not_exceed</code>, since the limit applies to the individual shard.</li>
+<li><strong>Batch the transfers</strong> that hit one account into a single transaction so the lock is taken once.</li>
+<li><strong>Keep transactions short</strong>: one function call, no application round-trips inside the transaction (TB's point about "10 SQL queries per transaction", <code>docs/concepts/debit-credit.md</code>).</li>
+<li>If this still isn't enough, the account-update step can be deferred (write transfers only and aggregate balances asynchronously), but then you give up in-transaction balance constraints for those accounts.</li>
+</ul>
+<h3 id="global-ordering">Global ordering</h3>
+<p>TB's timestamp is a single total order that matches execution order. A Postgres <code>sequence</code> gives uniqueness, but values are not visible in commit order (a later <code>seq</code> can commit before an earlier one). Consequences:</p>
+<ul>
+<li>Readers paginating by <code>seq</code> can skip a row that commits late.</li>
+<li>Fixes: use a per-account order that is serialized by the account lock (store the account's own running event number in the locked account row), or have the CDC reader tolerate gaps and re-read, or take a single advisory lock per ledger to assign <code>seq</code> (costly).</li>
+</ul>
+<p>The per-account running event number is the cleanest option for <code>get_account_balances</code>-style queries and fits the existing lock.</p>
+<hr>
+<h2 id="16-postgres-reconciliation-the-auditor">16. Postgres: reconciliation (the auditor)</h2>
+<p>TB's auditor re-derives state independently and asserts it matches. Do the same with SQL, in tests and as a scheduled production job. Each query should return zero rows.</p>
+<pre><code class="language-sql">-- I1. Per ledger, debits equal credits (the double-entry invariant)
+SELECT ledger,
+       sum(debits_posted) AS d, sum(credits_posted) AS c
+  FROM accounts GROUP BY ledger
+HAVING sum(debits_posted) &lt;&gt; sum(credits_posted);
+
+-- I2. Same, for pending
+SELECT ledger FROM accounts GROUP BY ledger
+HAVING sum(debits_pending) &lt;&gt; sum(credits_pending);
+
+-- I3. Account counters match the transfers (posted)
+WITH t AS (
+  SELECT id, debit_account_id d, credit_account_id c, amount, pending, post_pending, void_pending
+    FROM transfers
+), posted_dr AS (
+  SELECT d AS account_id, sum(amount) s FROM t
+   WHERE NOT pending AND NOT void_pending GROUP BY d
+), posted_cr AS (
+  SELECT c AS account_id, sum(amount) s FROM t
+   WHERE NOT pending AND NOT void_pending GROUP BY c
+)
+SELECT a.id
+  FROM accounts a
+  LEFT JOIN posted_dr dr ON dr.account_id = a.id
+  LEFT JOIN posted_cr cr ON cr.account_id = a.id
+ WHERE a.debits_posted  &lt;&gt; coalesce(dr.s, 0)
+    OR a.credits_posted &lt;&gt; coalesce(cr.s, 0);
+
+-- I4. Pending counters equal the sum of transfers still pending
+SELECT a.id
+  FROM accounts a
+  LEFT JOIN (SELECT t.debit_account_id id, sum(t.amount) s
+               FROM transfers t JOIN transfer_pending p ON p.transfer_id = t.id
+              WHERE p.status = &#x27;pending&#x27; GROUP BY 1) dr ON dr.id = a.id
+  LEFT JOIN (SELECT t.credit_account_id id, sum(t.amount) s
+               FROM transfers t JOIN transfer_pending p ON p.transfer_id = t.id
+              WHERE p.status = &#x27;pending&#x27; GROUP BY 1) cr ON cr.id = a.id
+ WHERE a.debits_pending  &lt;&gt; coalesce(dr.s, 0)
+    OR a.credits_pending &lt;&gt; coalesce(cr.s, 0);
+
+-- I5. Flag invariants hold (the auditor&#x27;s four assertions)
+SELECT id FROM accounts
+ WHERE (debits_must_not_exceed_credits AND debits_pending + debits_posted &gt; credits_posted)
+    OR (credits_must_not_exceed_debits AND credits_pending + credits_posted &gt; debits_posted);
+
+-- I6. Last history row equals the account&#x27;s current counters
+-- I7. Every posted/voided/expired transfer_pending row has exactly one resolving transfer
+--     (or an expiry history row)</code></pre>
+<p>I3 treats post transfers as ordinary posted amounts and ignores the pending transfers that were posted. That works because a post inserts its own transfer with the posted amount. Check this against your implementation, since a partial post inserts a transfer for the posted amount only.</p>
+<p>Also run a randomized stress test with concurrent workers (pending, post, void, expire, linked chains, retries with the same id) and run I1-I7 afterwards. This is the analogue of TB's simulation-driven auditor.</p>
+<hr>
+<h2 id="17-conformance-checklist-the-bar">17. Conformance checklist (the "bar")</h2>
+<p>A Postgres ledger is at TB's level when each of these is demonstrably true.</p>
+<p><strong>Model</strong></p>
+<ul class=tasks>
+<li><input type="checkbox" disabled>Two entities (account, transfer), one debit and one credit per transfer</li>
+<li><input type="checkbox" disabled>Four counters per account; no stored balance</li>
+<li><input type="checkbox" disabled><code>ledger</code> and <code>code</code> non-zero; same-ledger rule enforced in the schema</li>
+<li><input type="checkbox" disabled>Amounts are non-negative integers in minor units</li>
+</ul>
+<p><strong>Immutability</strong></p>
+<ul class=tasks>
+<li><input type="checkbox" disabled><code>UPDATE</code>/<code>DELETE</code> on transfers and history rejected (trigger and privileges)</li>
+<li><input type="checkbox" disabled>Accounts can't be deleted; only counters and <code>closed</code> change</li>
+<li><input type="checkbox" disabled>Corrections are new transfers</li>
+</ul>
+<p><strong>Constraints</strong></p>
+<ul class=tasks>
+<li><input type="checkbox" disabled>Both <code>must_not_exceed</code> flags, mutually exclusive</li>
+<li><input type="checkbox" disabled>Pending counts against the limit</li>
+<li><input type="checkbox" disabled><code>CHECK</code> constraint backstop in the table</li>
+<li><input type="checkbox" disabled>Overflow handled (or impossible by type)</li>
+</ul>
+<p><strong>Two-phase</strong></p>
+<ul class=tasks>
+<li><input type="checkbox" disabled>pending / post (full, partial, max) / void / expire</li>
+<li><input type="checkbox" disabled>Resolve at most once, under concurrency</li>
+<li><input type="checkbox" disabled>Expired if past <code>expires_at</code> even before the sweeper runs</li>
+<li><input type="checkbox" disabled>Post rejected on a closed account, void allowed</li>
+</ul>
+<p><strong>Balancing and closing</strong></p>
+<ul class=tasks>
+<li><input type="checkbox" disabled>Balancing clamp includes pending; stored amount is the clamped amount</li>
+<li><input type="checkbox" disabled>Closing must be pending; void or expiry reopens</li>
+</ul>
+<p><strong>Atomicity</strong></p>
+<ul class=tasks>
+<li><input type="checkbox" disabled>Linked chains roll back together; per-event results match TB's rules</li>
+<li><input type="checkbox" disabled>Chain left open is an error</li>
+</ul>
+<p><strong>Idempotency</strong></p>
+<ul class=tasks>
+<li><input type="checkbox" disabled>Same id and same fields returns <code>exists</code></li>
+<li><input type="checkbox" disabled>Any different field returns <code>exists_with_different_&lt;field&gt;</code>, in a fixed order</li>
+<li><input type="checkbox" disabled>Balancing resubmission uses the <code>&gt;=</code> rule</li>
+<li><input type="checkbox" disabled>Transient failure burns the id (<code>id_already_failed</code>); deterministic failure doesn't</li>
+<li><input type="checkbox" disabled>Burned ids survive chain rollback</li>
+</ul>
+<p><strong>Errors and ordering</strong></p>
+<ul class=tasks>
+<li><input type="checkbox" disabled>One named status per failure; validation order fixed and documented</li>
+<li><input type="checkbox" disabled>No partial effects before the final check passes</li>
+</ul>
+<p><strong>History and audit</strong></p>
+<ul class=tasks>
+<li><input type="checkbox" disabled>A history row per state change, including expiry, with post-change balances</li>
+<li><input type="checkbox" disabled>Reconciliation queries I1-I7 return zero rows after a concurrent stress run</li>
+</ul>
+<p><strong>Concurrency</strong></p>
+<ul class=tasks>
+<li><input type="checkbox" disabled>Locks always taken in id order; no deadlocks under <code>A to B</code> / <code>B to A</code> load</li>
+<li><input type="checkbox" disabled>Hot-account behavior measured and documented</li>
+</ul>
+<hr>
+<h2 id="18-things-tb-deliberately-does-not-do">18. Things TB deliberately does not do</h2>
+<p>Knowing the boundary stops you from over-building or under-building:</p>
+<ul>
+<li><strong>No fees, taxes, FX rates or rounding.</strong> They are application logic. TB records the results as transfers (see the spread example).</li>
+<li><strong>No multi-leg transfers.</strong> Everything is a single debit and single credit, composed with chains.</li>
+<li><strong>No cross-ledger transfers.</strong> Exchange is two linked transfers.</li>
+<li><strong>No balance field and no debit/credit normality.</strong> The application computes balances.</li>
+<li><strong>No metadata beyond <code>user_data_*</code>, <code>code</code> and <code>ledger</code>.</strong> Keep a control-plane database for names, ledger definitions, customer mappings and so on (<code>docs/coding/system-architecture.md</code>).</li>
+<li><strong>No updates or deletes</strong>, ever, including GDPR-style deletion. Privacy comes from deleting your mapping, not the ledger row (<code>docs/concepts/debit-credit.md</code>).</li>
+<li><strong>No client-supplied clock for normal events.</strong> TB assigns time. The <code>imported</code> flag exists for migrating historical data with past timestamps, with its own rules that I did not cover here.</li>
+</ul>
+<h3 id="things-i-did-not-read">Things I did not read</h3>
+<p>So you know the limits of this guide: the <code>imported</code> event rules in detail, the query and index machinery (<code>get_account_balances</code>, <code>query_*</code>), <code>docs/coding/linked-events.md</code>, <code>docs/coding/time.md</code> and <code>docs/coding/financial-accounting.md</code> in full, and the CDC (<code>get_change_events</code>) path. They don't change the core rules above, but read them before building migration or reporting features.</p></main></div></body></html>

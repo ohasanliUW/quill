@@ -1,0 +1,38 @@
+# Local development dependencies. Not a production topology: TigerBeetle runs
+# a single replica here and needs at least three in production.
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: quill
+      POSTGRES_PASSWORD: quill
+      POSTGRES_DB: quill
+    ports: ["5432:5432"]
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U quill"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  tigerbeetle-init:
+    image: ghcr.io/tigerbeetle/tigerbeetle
+    command: format --cluster=0 --replica=0 --replica-count=1 --development /data/0_0.tigerbeetle
+    volumes: [tbdata:/data]
+    security_opt: ["seccomp=unconfined"]
+    restart: "no"
+
+  tigerbeetle:
+    image: ghcr.io/tigerbeetle/tigerbeetle
+    command: start --addresses=0.0.0.0:3000 --development /data/0_0.tigerbeetle
+    depends_on:
+      tigerbeetle-init:
+        condition: service_completed_successfully
+    ports: ["3000:3000"]
+    volumes: [tbdata:/data]
+    security_opt: ["seccomp=unconfined"]
+    cap_add: ["IPC_LOCK"]
+
+volumes:
+  pgdata:
+  tbdata:

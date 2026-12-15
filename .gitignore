@@ -1,0 +1,5 @@
+/target
+.env
+*.tigerbeetle
+.DS_Store
+/vendor

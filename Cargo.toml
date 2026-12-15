@@ -1,0 +1,56 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/quill-server",
+    "crates/quill-sdk",
+    "crates/quill-programs",
+    "crates/quill-admin",
+    "crates/quill-sim",
+]
+# The vendored TigerBeetle client is a path dependency, not a member.
+exclude = ["vendor"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+quill-sdk = { path = "crates/quill-sdk" }
+quill-programs = { path = "crates/quill-programs" }
+quill-server = { path = "crates/quill-server" }
+# Built by scripts/vendor-tigerbeetle.sh (`make tb-client`).
+tigerbeetle = { path = "vendor/tigerbeetle-src/src/clients/rust" }
+anyhow = "1.0.104"
+async-trait = "0.1"
+axum = "0.8.9"
+# Server-rendered HTML for the admin server: markup is escaped by default.
+maud = { version = "0.27", features = ["axum"] }
+clap = { version = "4.6.7", features = ["derive", "env"] }
+# The simulator calls quill-server over plain HTTP on the developer's machine.
+reqwest = { version = "0.13", default-features = false, features = ["json", "query"] }
+secrecy = "0.10"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+serde_norway = "0.9"
+sqlx = { version = "0.8.6", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros", "uuid", "chrono"] }
+uuid = "1"
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+thiserror = "2.0.21"
+tokio = { version = "1.53.1", features = ["macros", "rt-multi-thread", "signal", "net", "time"] }
+tower-http = { version = "0.7.1", features = ["trace", "timeout"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "json"] }
+# dev
+http-body-util = "0.1.5"
+tower = "0.5.3"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+unwrap_used = "warn"
+expect_used = "warn"

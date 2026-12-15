@@ -1,0 +1,39 @@
+[package]
+name = "quill-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+quill-sdk = { workspace = true, features = ["sqlx"] }
+quill-programs.workspace = true
+tigerbeetle.workspace = true
+chrono.workspace = true
+uuid = { workspace = true, features = ["v5"] }
+anyhow.workspace = true
+async-trait.workspace = true
+axum.workspace = true
+clap.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sqlx.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[build-dependencies]
+# Checks every programs/*.yaml at compile time: see build.rs.
+quill-programs.workspace = true
+
+[dev-dependencies]
+quill-sim = { path = "../quill-sim" }
+http-body-util.workspace = true
+tower.workspace = true

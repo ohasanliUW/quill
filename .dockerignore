@@ -1,0 +1,7 @@
+target
+.git
+.env
+.claude
+*.md
+docker-compose.yml
+vendor

@@ -1,0 +1,280 @@
+# A card whose purchases are funded by a buy-now-pay-later loan, with the loan
+# funded by outside partners. This file declares the accounts. The recipes (what
+# to debit and credit for each event), the reconciliation checks and the reasons
+# behind the choices are in docs/card-bnpl.md. An interactive walk-through
+# is in docs/card-bnpl-simulation.html.
+#
+# Quill does not run this program for you. It holds the ledgers. The integrator's
+# backend books every transfer, so this file and the guide are a recipe to follow.
+#
+# Two ledgers, kept apart so TigerBeetle itself refuses a transfer between them:
+#
+#   core  What the product knows. Booked from our own events: loan authorization,
+#         card authorization and clearing, the card network's settlement files,
+#         and the Treasury disbursement. Names have no prefix.
+#   bank  What the bank knows. Booked only from BAI2 files, never from our events,
+#         so comparing the two ledgers compares two independent sources.
+#         Names start with `bank:`.
+#
+# The one rule the core ledger must never break:
+#
+#   core FBO  =  the sum of every non-negative customer claim balance
+#
+# Every movement on a claim is paired, leg for leg, with a movement on FBO, and a
+# loan's cash reaches FBO through Funding:  Funding -> FBO -> Settlement.
+#
+# Credit-normal accounts. The FBO, Funding, Settlement and the card network grow
+# with a credit, like a customer claim, the bank's own view of a deposit, and a
+# BAI2 credit line. So cash moving from Funding to FBO debits Funding and credits
+# FBO. The `fbo` type is credit-normal and refuses a debit that would overdraw it.
+# Settlement and the card network are declared as `liability`, the other
+# credit-normal type, because they may go negative. A type name says which side
+# grows, not what the account is for. An account that grows with a debit (a
+# receivable, an expense, suspense) is an asset or expense type.
+#
+# Constraints of the ledger that shaped this file:
+#
+#   - A customer claim rejects a debit that would overdraw it, and so does an
+#     `fbo`. A claim must name an `fbo`, so the core ledger declares the FBO and
+#     Funding as `fbo` accounts. A loan account can never go negative.
+#   - The bank ledger copies what the bank reported, so it must never refuse a
+#     posting. Its accounts are `liability` and `equity`, which have no limit.
+#   - An overcapture is therefore not a negative loan balance. It is a receivable
+#     per loan, an account opened over the API (see "Opened over the API").
+#
+# Opened over the API, never declared here:
+#
+#   customer claim   one per customer, against liabilities:fbo:usd
+#   loan account     one per loan (a customer claim), against liabilities:funding:usd
+#   overcapture      one per loan that is overcaptured, type suspense, named
+#                    assets:overcapture:<loan id>:usd, opened on the first
+#                    overcapture. Balance = what the customer owes beyond the loan.
+#
+# Funding partners: loan-control and originator accounts come in pairs, one pair
+# per partner, on both ledgers where noted. partner-a and partner-b are examples.
+# Copy a pair for each of yours. Keep one control account per partner, never one
+# for all, because a single account lets a missing loan and a double payment
+# cancel each other.
+
+program_id: card-bnpl
+processor: marqeta        # recorded only; set the processor you integrate with
+currencies: [USD]
+
+# On a paired ledger every account says how it moves with cash, in `offset`, and
+# Quill books the cash leg of each transfer between accounts held for someone.
+# You send only the movement between the held accounts (a loan, a claim, the
+# network's activity), never the matching FBO, Funding or Settlement leg.
+#
+#   offset: <account>  this account's cash is that one. Moving this account moves
+#                      that one the same way, so a debit here is a debit there.
+#                      The target must declare `self`, or be an fbo, above it.
+#   offset: none       no cash moves with it (a control, an expense, equity)
+#   offset: self       it is cash: what the others point at
+#
+# A claim pairs with its fbo, and an fbo is always cash, so neither declares one.
+# A transfer between a held account and a cash account is refused: it would book
+# the cash leg twice. The bank ledger is not paired: it copies what the bank said.
+paired_ledgers: [core]
+
+internal_accounts:
+  # ------------------------------------------------------------------- core --
+  # Our own books. What the product posts, as it happens.
+
+  # The pooled deposit at the sponsor bank, held for the benefit of customers.
+  # Customer claims are claims on it. Never negative.
+  - type: fbo
+    currency: USD
+    name: liabilities:fbo:usd
+    sponsor_bank: Example Sponsor Bank
+    bank_account_number: "910002"
+    account_holder_name: Card BNPL FBO
+
+  # The funding buffer at the bank. Loans are claims on it. A purchase draws
+  # Funding -> FBO the same day; the funding partner's wire refills it the next
+  # day. Seed it with the bank's opening balance (see equity:opening-balance).
+  # Never negative: a draw the buffer cannot cover is refused, so decline the swipe.
+  - type: fbo
+    currency: USD
+    name: liabilities:funding:usd
+    sponsor_bank: Example Sponsor Bank
+    bank_account_number: "910003"
+    account_holder_name: Card BNPL Funding
+
+  # Cash waiting to be paid to the card network. Card clearing credits it, the
+  # network settlement debits it. What is left is the interchange we keep.
+  - type: liability
+    currency: USD
+    name: liabilities:settlement:usd
+    offset: self
+    description: Card settlement, cash held for the network
+    is_program_account: false
+
+  # Cash delivered to the card network, as a running total, net of interchange.
+  - type: liability
+    currency: USD
+    name: liabilities:card-network:usd
+    offset: self
+    description: Net paid to the card network, running total
+    is_program_account: false
+
+  # What we owe the network for cleared purchases. A running total: Network
+  # Activity is not netted at settlement, the card-network account carries that.
+  - type: liability
+    currency: USD
+    name: liabilities:network-activity:usd
+    offset: liabilities:settlement:usd
+    description: Network Activity, the second leg of every card clearing
+    is_program_account: false
+
+  # The contra of Funding. Each Treasury disbursement debits it as Funding is
+  # refilled, so it runs negative: the total disbursed.
+  - type: liability
+    currency: USD
+    name: liabilities:loan-origination:usd
+    offset: none
+    description: Loan Origination, the second leg of the Funding refill
+    is_program_account: false
+
+  # One pair per funding partner. Loan control goes negative when a loan is
+  # authorized and returns to zero when Treasury disburses it. Anything not zero
+  # after disbursement is a loan with no disbursement, or one paid twice.
+  - type: liability
+    currency: USD
+    name: liabilities:loan-control:partner-a:usd
+    offset: none
+    description: Loan Control, partner A
+    is_program_account: false
+  - type: liability
+    currency: USD
+    name: liabilities:originator:partner-a:usd
+    offset: none
+    description: Originator, partner A, a mirror of the outside world
+    is_program_account: false
+  - type: liability
+    currency: USD
+    name: liabilities:loan-control:partner-b:usd
+    offset: none
+    description: Loan Control, partner B
+    is_program_account: false
+  - type: liability
+    currency: USD
+    name: liabilities:originator:partner-b:usd
+    offset: none
+    description: Originator, partner B, a mirror of the outside world
+    is_program_account: false
+
+  # The customer's ACH pull that recovers an overcapture. Two accounts, one for
+  # each side of the pull: the claim is credited against the receivable, and FBO
+  # is credited against the originations account. The pull's own timing
+  # (pending, three days, returns for 60) is the ACH recipe's job.
+  # The originations account is cash, so it comes first: the receivable's offset names it.
+  - type: settlement
+    currency: USD
+    name: assets:ach-originations:usd
+    offset: self
+    description: ACH Originations
+    is_program_account: false
+  - type: settlement
+    currency: USD
+    name: assets:ach-receivables:usd
+    offset: assets:ach-originations:usd
+    description: ACH Receivables
+    is_program_account: false
+
+  # Where the difference goes when a settlement batch does not match its VSS-115
+  # control total. Negative by design. Park it here, find the cause, then clear it.
+  - type: suspense
+    currency: USD
+    name: assets:adjustment:usd
+    offset: none
+    description: Adjustment, unexplained settlement differences
+    is_program_account: false
+
+  # Where an overcapture goes when it cannot be recovered.
+  - type: expense
+    currency: USD
+    name: expenses:overcapture-write-off:usd
+    offset: none
+    description: Overcapture write-off
+    is_program_account: false
+
+  # Interchange kept, once recognized. The recipes leave it in the settlement
+  # account; sweeping it to revenue is a bookkeeping step of your own.
+  - type: revenue
+    currency: USD
+    name: revenue:interchange:usd
+    offset: none
+    description: Interchange revenue
+    is_program_account: false
+
+  # The other side of seeding Funding with the bank's opening balance.
+  - type: equity
+    currency: USD
+    name: equity:opening-balance:usd
+    offset: none
+    description: Opening balance, the seed of Funding
+    is_program_account: false
+
+  # ------------------------------------------------------------------- bank --
+  # The bank's view. Booked only from BAI2. No balance limits: a line the bank
+  # reported is posted, and a surprise is something to reconcile, not to refuse.
+  # Credit-normal, as the bank sees a deposit: a BAI2 credit line is a credit.
+
+  - type: liability
+    currency: USD
+    name: bank:liabilities:fbo:usd
+    description: FBO account as the bank reports it
+    is_program_account: true
+    ledger: bank
+
+  - type: liability
+    currency: USD
+    name: bank:liabilities:funding:usd
+    description: Funding buffer as the bank reports it
+    is_program_account: true
+    ledger: bank
+
+  - type: liability
+    currency: USD
+    name: bank:liabilities:settlement:usd
+    description: Settlement account as the bank reports it
+    is_program_account: true
+    ledger: bank
+
+  # Cash that left the settlement account for the card network (the VSS-115 net).
+  - type: liability
+    currency: USD
+    name: bank:liabilities:card-network:usd
+    description: Net paid to the card network, as the bank reports it
+    is_program_account: false
+    ledger: bank
+
+  # The source of a partner's wire. One per partner, matching the core pair.
+  - type: liability
+    currency: USD
+    name: bank:liabilities:originator:partner-a:usd
+    description: Wire source, partner A
+    is_program_account: false
+    ledger: bank
+  - type: liability
+    currency: USD
+    name: bank:liabilities:originator:partner-b:usd
+    description: Wire source, partner B
+    is_program_account: false
+    ledger: bank
+
+  # The source of the ACH credit that recovers an overcapture.
+  - type: liability
+    currency: USD
+    name: bank:liabilities:fed-ach:usd
+    description: ACH credit source, the Fed
+    is_program_account: false
+    ledger: bank
+
+  # The other side of seeding the bank ledger from a BAI2 opening balance.
+  - type: equity
+    currency: USD
+    name: bank:equity:opening-balance:usd
+    description: Opening balances from the first BAI2 file
+    is_program_account: false
+    ledger: bank
